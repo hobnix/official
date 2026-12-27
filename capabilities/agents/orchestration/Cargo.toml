@@ -1,0 +1,16 @@
+[package]
+name = "agents-orchestration"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+agents-forge = { path = "../forge" }
+agents-runtime = { path = "../runtime" }
+# SQLite is built into the library (ADR 0052 A4), the version of hobnix/core: the server's SQLite is not used.
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+agents-forge = { path = "../forge", features = ["fake"] }
+agents-runtime = { path = "../runtime", features = ["fake"] }
