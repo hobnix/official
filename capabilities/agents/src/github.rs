@@ -31,7 +31,7 @@ mod tests {
     use std::net::TcpListener;
 
     /// Reaches the C code of the TLS library without a network (CONTRIBUTING.md: a crate with C code needs such a test): the client hello
-    /// needs ring's random numbers and key exchange. The local peer then answers with something that is no TLS.
+    /// needs the random numbers and key exchange of aws-lc-rs. The local peer then answers with something that is no TLS.
     #[test]
     fn starts_a_tls_handshake() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a local port");
