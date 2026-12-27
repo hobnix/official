@@ -2,7 +2,7 @@
 # The binary step of the release preparation (hobnix/extensions#30, hobnix/core#1129). Run INSIDE the checkout, on the release branch that
 # scripts/dev/prepare-release.sh of the core made (release/prepare-*), AFTER its version-bump commit:
 #   scripts/prepare-binaries.sh [--push] [--no-pr] [<crate folder>...]
-# 1. scripts/rust-build.sh --install: builds every crate twice with the pinned toolchain, stops when the two sha256 differ, copies the
+# 1. scripts/rust-build.sh --install: builds every crate twice with the pinned toolchain and C compiler, runs it, stops when the two sha256 differ, copies the
 #    program to the [[binary]] path and writes its sha256 into package.toml.
 # 2. Refuses a changed program whose source did not change since the program was committed (the toolchain moved: that is its own pull request).
 # 3. scripts/binary-check.py check --built: size limit, executable bit, static ELF, listed hash, equal to the build.
@@ -49,8 +49,8 @@ for crate in "${crates[@]}"; do
     git diff --quiet -- "$p" && continue                       # unchanged program
     last=$(git log -1 --format=%H -- "$p")
     [ -n "$last" ] || continue                                 # first program of this crate
-    if git diff --quiet "$last" HEAD -- "$crate" ":(exclude)$p" ":(exclude)$crate/package.toml" rust-toolchain.toml; then
-      die "$p changed but nothing it is built from changed since ${last:0:7}: the build is not stable, or the toolchain moved (raise rust-toolchain.toml in its own pull request first). Nothing committed"
+    if git diff --quiet "$last" HEAD -- "$crate" ":(exclude)$p" ":(exclude)$crate/package.toml" rust-toolchain.toml c-compiler.toml scripts/rust-build.sh; then
+      die "$p changed but nothing it is built from changed since ${last:0:7}: the build is not stable, or the toolchain moved (raise rust-toolchain.toml or c-compiler.toml in its own pull request first). Nothing committed"
     fi
   done
 done

@@ -25,7 +25,11 @@ MIT in `recipes/`, AGPL-3.0 everywhere else.
 4. `pkg.py validate`, `pkg.py repo-check .` and `tests/run-all.sh` must pass (CI runs them against the core, see README.md).
 5. A Rust extension or capability ships a static musl program; only the release preparation and the release pull request may carry a program
    (`scripts/binary-check.py`, workflow `rust`). So on `develop` a committed program may be older than a changed source; the release
-   preparation, the release pull request and `main` require the two to match. On `develop` a crate pins its SDK crates by git `rev`:
+   preparation, the release pull request and `main` require the two to match.
+   The programs are built by `scripts/rust-build.sh` only (it needs Nix): Rust from `rust-toolchain.toml`, the C compiler from `c-compiler.toml`,
+   `rust-lld` as linker. The script runs each program and its tests built for musl; a test is the only thing that reaches your C code, so a crate
+   with C code (TLS, SQLite) needs a test that uses it. Raise `rust-toolchain.toml` or `c-compiler.toml` in a pull request of its own.
+   On `develop` a crate pins its SDK crates by git `rev`:
    the `hobnix-pkg` crates (from core 0.14). Before a release, change each pin to `tag = "vX.Y.Z"` of a core
    release that has what the crate uses, and update `Cargo.lock` (`cargo update -p <crate>`) in its own pull request into `develop`: the
    core's `repo-check --release` refuses any other pin (ADR 0031), and an unbuilt program, so a package that is not ready for this blocks the

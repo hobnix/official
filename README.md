@@ -17,7 +17,7 @@ index (https://packages.hobnix.dev/official). Every package has one version, wha
 Everything outside `recipes/` is AGPL-3.0 (`LICENSE`). Copies of the extensions that were released under MIT stay MIT; changes from now on are AGPL.
 The `kind` in `package.toml` is the truth, and `pkg.py repo-check` refuses a folder whose kind does not belong in it.
 Other files: `index.toml` (all packages, with their versions), `tests/` (all tests, `tests/run-all.sh`), `examples/`, `scripts/` and
-`rust-toolchain.toml` (the build of Rust packages).
+`rust-toolchain.toml` and `c-compiler.toml` (the build of Rust packages).
 
 ## Use a package
 
