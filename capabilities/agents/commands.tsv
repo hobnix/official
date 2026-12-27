@@ -1,0 +1,3 @@
+user	ext agents status	@/bin/agents	-	show what the agents are doing	zeigt, was die Agenten tun	reads,proto
+sys	sys ext agents status	@/bin/agents	-	the state of the agents, as key and value	-	reads,proto
+user	ext agents github	@/bin/agents	-	check that GitHub answers over HTTPS	prüft, ob GitHub über HTTPS antwortet	reads,timeout:30,proto
