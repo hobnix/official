@@ -1,0 +1,7 @@
+# The one C compiler of the static programs of this repository (hobnix/core#1389): `pkgsCross.musl64.stdenv.cc` of this nixpkgs revision. Crates such
+# as ring (TLS) and SQLite compile C, and two C compilers give two different programs, so it is pinned like rust-toolchain.toml: change it in its
+# own pull request, then rebuild the programs of the release. It does not follow config/nixpkgs-pin.toml of hobnix/core by itself.
+#   rev     a commit of NixOS/nixpkgs (branch nixos-26.05 when this was written)
+#   sha256  `nix hash path` of the unpacked tarball of that commit (`nix-prefetch-url --unpack` prints the same hash in another spelling)
+rev = "d80303f81960ce9fb2a936d5346dc2d84b847b6f"
+sha256 = "sha256-qKfKNbrQdLlr6oLhAnLBy0DauTxLahtUDAolnDLX+2s="

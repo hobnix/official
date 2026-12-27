@@ -69,6 +69,9 @@ mkdir -p "$t/built2/extensions/p"; elf "$t/built2/extensions/p/p" x
 out=$(run --stale-ok --built "$t/built2" "$r") && bad "stale-ok with an unchanged source accepted" || ok "stale-ok: a differing program with an unchanged source is refused"
 echo 'name = "p2"' >> "$r/extensions/p/package.toml"; git -C "$r" add -A; com manifest
 out=$(run --stale-ok --built "$t/built2" "$r") && bad "stale-ok after a manifest change accepted" || ok "stale-ok: package.toml alone is not a source change"
+echo 'rev = "1"' > "$r/c-compiler.toml"; git -C "$r" add -A; com compiler
+out=$(run --stale-ok --built "$t/built2" "$r") && ok "stale-ok: a change of the C compiler pin counts" || bad "stale program refused after the pin moved: $out"
+git -C "$r" reset -q --hard HEAD~1
 echo 'fn main() {}' > "$r/extensions/p/main.rs"; git -C "$r" add -A; com source
 out=$(run --stale-ok --built "$t/built2" "$r") && grep -q "older than its source" <<<"$out" && ok "stale-ok: a program older than its source passes, with a note" || bad "stale program refused: $out"
 out=$(run --built "$t/built2" "$r") && bad "stale program accepted without --stale-ok" || ok "without --stale-ok the older program is refused"

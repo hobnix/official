@@ -50,10 +50,12 @@ jobs:
           echo "Rust crates: $n"
       - name: Rules for committed programs (no build needed)
         run: python3 -I scripts/binary-check.py check ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && '--release' || '' }}
-      - name: Toolchain (pinned in rust-toolchain.toml) and musl
+      - name: Nix (the C compiler of c-compiler.toml)
+        if: steps.crates.outputs.count != '0'
+        uses: cachix/install-nix-action@v27
+      - name: Toolchain (pinned in rust-toolchain.toml)
         if: steps.crates.outputs.count != '0'
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
           rustup show active-toolchain || rustup toolchain install
           rustc --version && rustup target list --installed
       - name: Cargo cache

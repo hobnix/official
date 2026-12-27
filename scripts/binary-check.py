@@ -45,6 +45,7 @@ SHIPPED = ("extensions", "capabilities")   # the folders whose packages may ship
 SUBS = SHIPPED + ("examples",)
 MAX_BYTES = 15 * 1024 * 1024
 TARGET = "x86_64-unknown-linux-musl"
+BUILD_INPUTS = ("rust-toolchain.toml", "c-compiler.toml", "scripts/rust-build.sh")   # beside the crate: a change may move a program
 MAGIC = (b"\x7fELF", b"MZ", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 SKIP = {"target", ".git", "__pycache__"}
 SHA = re.compile(r"^[0-9a-f]{64}$")
@@ -130,14 +131,14 @@ def natives_in(folder):
 
 
 def source_moved(root, rel, p):
-    """True when the crate (without the program and package.toml) or the pinned toolchain changed after the commit that last changed the program.
+    """True when the crate (without the program and package.toml), the pinned toolchain or C compiler or the build script changed after the commit that last changed the program.
     The same comparison as scripts/prepare-binaries.sh. Anything that git cannot answer counts as unchanged."""
     where = f"{rel}/{p}"
     log = subprocess.run(["git", "-C", root, "log", "-1", "--format=%H", "--", where], capture_output=True, text=True)
     last = log.stdout.strip()
     if log.returncode != 0 or not last:
         return False
-    paths = [rel, f":(exclude){where}", f":(exclude){rel}/package.toml", "rust-toolchain.toml"]
+    paths = [rel, f":(exclude){where}", f":(exclude){rel}/package.toml", *BUILD_INPUTS]
     return subprocess.run(["git", "-C", root, "diff", "--quiet", last, "HEAD", "--", *paths], capture_output=True).returncode == 1
 
 
