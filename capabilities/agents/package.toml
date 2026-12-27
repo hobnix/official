@@ -6,7 +6,7 @@ kind = "capability"
 type = "feature"
 title = "Hobnix Agents (trial): will have Claude Code work on GitHub issues in its own VM"
 title_de = "Hobnix Agents (Probe): soll Claude Code in einer eigenen VM an GitHub-Issues arbeiten lassen"
-requires_core = ">=12"
+requires_core = ">=11"   # 11 = what the program and manifest use (0.14.x); the 0.15 SDK is a build input only
 audience = "generic"
 protocol = [1]
 # web.read = the status block of the page; net:internet = the command `github` (declared and shown only, `net` is not enforced)
