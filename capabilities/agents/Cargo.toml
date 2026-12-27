@@ -1,0 +1,28 @@
+# The program of the capability agents (hobnix/core#1374), a static musl program: `[[binary]]` of package.toml, built by scripts/rust-build.sh.
+[package]
+name = "agents"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "agents"
+path = "src/main.rs"
+
+[dependencies]
+# The SDK of a core release, by tag (ADR 0031). Raise both tags together with Cargo.lock.
+hobnix-pkg = { git = "https://github.com/hobnix/core", tag = "v0.15.0-beta.2" }
+hobnix-pkg-command = { git = "https://github.com/hobnix/core", tag = "v0.15.0-beta.2", features = ["macros"] }
+serde_json = "1"
+# HTTPS to GitHub: the SDK's own client speaks plain http only. rustls (with aws-lc-rs, which is C) and the CA list built into the program: no
+# OpenSSL, nothing of the server.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+# Own workspace root: the crate is built by itself, never as part of another folder's workspace.
+[workspace]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"

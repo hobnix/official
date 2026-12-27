@@ -27,6 +27,14 @@ title = "one login for your services (AD accounts for you, local accounts for fr
 requires_core = ">=1"
 audience = "generic"
 
+[package.agents]
+version = "0.1.0"
+kind = "capability"
+path = "capabilities/agents"
+title = "Hobnix Agents (trial): will have Claude Code work on GitHub issues in its own VM"
+requires_core = ">=11"
+audience = "generic"
+
 [package.bazarr]
 version = "1.1.1"
 kind = "recipe"

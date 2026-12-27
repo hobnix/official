@@ -1,0 +1,38 @@
+# Manifest of a capability package (docs/PLAN-capabilities-repo.md in hobnix/core). Design of this one: docs/PLAN-agents.md and ADR 0052 to
+# 0055 there. A TRIAL (hobnix/core#1374): it answers `status` and checks that GitHub is reachable. It runs no task.
+name = "agents"
+version = "0.1.0"
+kind = "capability"
+type = "feature"
+title = "Hobnix Agents (trial): will have Claude Code work on GitHub issues in its own VM"
+title_de = "Hobnix Agents (Probe): soll Claude Code in einer eigenen VM an GitHub-Issues arbeiten lassen"
+requires_core = ">=11"   # 11 = what the program and manifest use (0.14.x); the 0.15 SDK is a build input only
+audience = "generic"
+protocol = [1]
+# web.read = the status block of the page; net:internet = the command `github` (declared and shown only, `net` is not enforced)
+permissions = ["web.read", "net:internet"]
+module = "module.nix"
+requires_nix_api = 1
+
+# The program (src/, built by scripts/rust-build.sh). Not built on develop: no sha256 and no file here; the release preparation builds it and
+# commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).
+[[binary]]
+path = "bin/agents"
+sha256 = ""
+bin = "agents"
+target = "x86_64-unknown-linux-musl"
+
+[[web.reads]]
+words = "status"
+kind = "tsv"
+ttl = 10
+
+[web.page]
+title = "Agents"
+sub = "A trial: no task runs yet."
+icon = "robot"
+group = "system"
+[[web.page.blocks]]
+type = "kv"
+read = "status"
+pairs = true
