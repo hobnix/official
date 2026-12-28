@@ -86,7 +86,11 @@ impl TaskState {
                     S::ResumePending
                 )
                 | (S::ResumePending, S::Running)
-                | (S::PrOpen, S::Done)
+                // a person may merge while a fix round runs or after it failed; the tick allows it only for a task with a pull request
+                | (
+                    S::PrOpen | S::Running | S::WaitingInput | S::WaitingLimit | S::Paused | S::ResumePending | S::Failed,
+                    S::Done
+                )
                 | (S::Failed, S::Queued)
         )
     }
@@ -120,13 +124,9 @@ mod tests {
     }
 
     #[test]
-    fn done_is_reached_only_from_an_open_pull_request() {
-        for state in TaskState::ALL {
-            assert_eq!(
-                state.can_become(TaskState::Done),
-                state == TaskState::PrOpen,
-                "{state:?}"
-            );
+    fn a_task_that_never_ran_cannot_be_done() {
+        for state in [TaskState::Queued, TaskState::Claimed, TaskState::Preparing] {
+            assert!(!state.can_become(TaskState::Done), "{state:?}");
         }
     }
 

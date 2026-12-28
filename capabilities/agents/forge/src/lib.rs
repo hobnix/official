@@ -34,8 +34,12 @@ pub struct Issue {
 /// An issue that already has a task.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IssueState {
-    /// Still allowed, with the text as it is now.
-    Ready { title: String, body: String },
+    /// Still allowed, with the text as it is now and the dependencies that are open now.
+    Ready {
+        title: String,
+        body: String,
+        open_dependencies: Vec<u64>,
+    },
     /// Closed, or the mark was removed (G4).
     Withdrawn,
 }
@@ -72,9 +76,20 @@ pub struct PullRequest {
     pub body: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Something the session has to do on its pull request. Each `id` (the head that failed, the review) is handled once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Work {
+    pub id: String,
+    /// The check name and a limited log excerpt, or the words of the review. Untrusted.
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrState {
-    Open,
+    /// Open; `work` when CI failed on its head or a listed user asked for changes (G9).
+    Open {
+        work: Option<Work>,
+    },
     Merged,
     Closed,
 }
