@@ -18,8 +18,13 @@ serde_json = "1"
 # OpenSSL, nothing of the server.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
-# Own workspace root: the crate is built by itself, never as part of another folder's workspace.
+# The orchestrator (hobnix/core#1375, ADR 0052): a library without SDK types, with the two boundaries of A12 and A13 as crates of their own (A16).
+# The program does not use it yet: it gets the tick with the adapters (#1376, #1543).
+# Own workspace root: the crate is built by itself, never as part of another folder's workspace. `default-members`: `cargo test` here (CI and
+# scripts/rust-build.sh) runs the tests of every member.
 [workspace]
+members = ["runtime", "forge", "orchestration"]
+default-members = [".", "runtime", "forge", "orchestration"]
 
 [profile.release]
 opt-level = "z"
