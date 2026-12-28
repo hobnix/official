@@ -11,6 +11,8 @@ pub struct Session {
     pub status: Option<Status>,
     pub messages: Vec<Message>,
     pub events: Vec<Event>,
+    /// What `fingerprint` answers: a test changes it to change a file.
+    pub fingerprint: String,
 }
 
 #[derive(Debug, Default)]
@@ -112,6 +114,14 @@ impl Runtime for FakeRuntime {
             offset: all.len() as u64,
             events: all[from..].to_vec(),
         })
+    }
+
+    fn fingerprint(&mut self, session_id: &str) -> Result<String, Error> {
+        Ok(self
+            .sessions
+            .get(session_id)
+            .map(|s| s.fingerprint.clone())
+            .unwrap_or_default())
     }
 
     fn vms(&mut self) -> Result<Vec<String>, Error> {

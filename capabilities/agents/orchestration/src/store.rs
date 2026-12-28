@@ -29,6 +29,10 @@ CREATE TABLE task (
   base_commit TEXT, branch TEXT NOT NULL DEFAULT '', pr INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, fix_rounds INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER,
+  active_seconds INTEGER NOT NULL DEFAULT 0, seen_at INTEGER,
+  checked_at INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, asked INTEGER NOT NULL DEFAULT 0,
+  -- a message the next resume delivers, and the last piece of work of the pull request that was taken
+  tell_id TEXT, tell_text TEXT, work_id TEXT,
   wanted TEXT, paused_for TEXT, resume_at INTEGER, note TEXT NOT NULL DEFAULT '',
   label_shown TEXT, cleaned INTEGER NOT NULL DEFAULT 0
 );
@@ -48,6 +52,11 @@ CREATE TABLE question (
   text TEXT NOT NULL, options TEXT NOT NULL, comment_id INTEGER, asked_at INTEGER NOT NULL,
   answer TEXT, answered_by INTEGER, delivered_at INTEGER,
   PRIMARY KEY (task_id, n)
+);
+-- what a person is told about (`question-asked`, `pr-opened`, `waiting-limit`, `task-failed`), until it is sent
+CREATE TABLE notice (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER REFERENCES task (id), at INTEGER NOT NULL, kind TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE event (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,6 +119,18 @@ pub struct Task {
     pub branch: String,
     pub pr: Option<u64>,
     pub note: String,
+    pub priority: i64,
+    pub vacation: bool,
+    pub scope: Vec<String>,
+    pub(crate) created_at: i64,
+    pub(crate) active_seconds: i64,
+    pub(crate) seen_at: Option<i64>,
+    pub(crate) checked_at: i64,
+    pub(crate) fingerprint: Option<String>,
+    pub(crate) asked: bool,
+    pub(crate) tell: Option<(String, String)>,
+    pub(crate) work_id: Option<String>,
+    pub fix_rounds: u32,
     pub(crate) paused_for: Option<String>,
     pub(crate) resume_at: Option<i64>,
     pub(crate) label_shown: Option<String>,
@@ -166,6 +187,14 @@ pub(crate) struct OpenQuestion {
     pub answer: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub id: i64,
+    pub task: Option<i64>,
+    pub at: i64,
+    pub kind: String,
+}
+
 /// A task as a read shows it (A17 to A22).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskView {
@@ -204,7 +233,8 @@ pub struct Store {
     pub(crate) path: PathBuf,
 }
 
-const TASK_COLUMNS: &str = "id, forge, repository, issue, state, title, body, text_hash, branch, pr, note, paused_for, resume_at, label_shown";
+const TASK_COLUMNS: &str = "id, forge, repository, issue, state, title, body, text_hash, branch, pr, note, paused_for, resume_at, label_shown, priority, vacation, scope, \
+     created_at, active_seconds, seen_at, checked_at, fingerprint, asked, tell_id, tell_text, work_id, fix_rounds";
 
 fn task_of(row: &Row<'_>) -> rusqlite::Result<Task> {
     let state: String = row.get(4)?;
@@ -226,6 +256,24 @@ fn task_of(row: &Row<'_>) -> rusqlite::Result<Task> {
         paused_for: row.get(11)?,
         resume_at: row.get(12)?,
         label_shown: row.get(13)?,
+        priority: row.get(14)?,
+        vacation: row.get(15)?,
+        scope: row
+            .get::<_, String>(16)?
+            .lines()
+            .map(str::to_string)
+            .collect(),
+        created_at: row.get(17)?,
+        active_seconds: row.get(18)?,
+        seen_at: row.get(19)?,
+        checked_at: row.get(20)?,
+        fingerprint: row.get(21)?,
+        asked: row.get(22)?,
+        tell: row
+            .get::<_, Option<String>>(23)?
+            .zip(row.get::<_, Option<String>>(24)?),
+        work_id: row.get(25)?,
+        fix_rounds: row.get(26)?,
     })
 }
 
@@ -347,7 +395,37 @@ impl Store {
             params![id.forge, id.repository, id.number.cast_signed()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        if live > 0 || ended.is_some_and(|end| issue.ready_since <= end) {
+        let dependencies = issue
+            .dependencies
+            .iter()
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let scope = issue
+            .scope
+            .iter()
+            .map(|s| clip(s, 200).replace('\n', " "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if live > 0 {
+            // a mark or a field set while it waits counts
+            tx.execute(
+                "UPDATE task SET priority = ?4, vacation = ?5, dependencies = ?6, scope = ?7
+                 WHERE forge = ?1 AND repository = ?2 AND issue = ?3 AND state = 'queued'",
+                params![
+                    id.forge,
+                    id.repository,
+                    id.number.cast_signed(),
+                    issue.priority,
+                    issue.vacation,
+                    dependencies,
+                    scope
+                ],
+            )?;
+            tx.commit()?;
+            return Ok(None);
+        }
+        if ended.is_some_and(|end| issue.ready_since <= end) {
             return Ok(None);
         }
         tx.execute(
@@ -361,8 +439,8 @@ impl Store {
                 now,
                 issue.priority,
                 issue.vacation,
-                issue.dependencies.iter().map(u64::to_string).collect::<Vec<_>>().join("\n"),
-                issue.scope.iter().map(|s| clip(s, 200).replace('\n', " ")).collect::<Vec<_>>().join("\n"),
+                dependencies,
+                scope,
                 issue.title,
                 issue.body,
                 text_hash(&issue.title, &issue.body),
@@ -423,6 +501,7 @@ impl Store {
         tx.execute(
             "UPDATE task SET state = ?2, state_since = ?3, note = ?4, paused_for = NULL, resume_at = NULL,
                started_at = CASE WHEN ?2 = 'running' THEN coalesce(started_at, ?3) ELSE started_at END,
+               seen_at = CASE WHEN ?2 = 'running' THEN ?3 ELSE NULL END,
                finished_at = CASE WHEN ?2 IN ('done', 'cancelled') THEN ?3 ELSE NULL END
              WHERE id = ?1",
             params![task, to.name(), now, note],
@@ -439,6 +518,9 @@ impl Store {
             format!("{}: {note}", to.name())
         };
         event(&tx, Some(task), now, "state", &detail)?;
+        if to == TaskState::Failed {
+            notice(&tx, Some(task), now, "task-failed")?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -579,6 +661,107 @@ impl Store {
             .optional()?)
     }
 
+    /// Adds the time since the task was last seen running, at most `gap`: a server that was off did no work.
+    pub(crate) fn count_active(&self, task: i64, now: i64, gap: i64) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET active_seconds = active_seconds + max(0, min(?2 - coalesce(seen_at, ?2), ?3)), seen_at = ?2
+             WHERE id = ?1",
+            params![task, now, gap],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_check_in(&self, task: i64, at: i64, fingerprint: &str) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET checked_at = ?2, fingerprint = ?3 WHERE id = ?1",
+            params![task, at, clip(fingerprint, 200)],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_asked(&self, task: i64) -> Result<(), Error> {
+        self.db
+            .execute("UPDATE task SET asked = 1 WHERE id = ?1", [task])?;
+        Ok(())
+    }
+
+    /// What the next resume delivers. The id makes a delivery that is repeated count once.
+    pub(crate) fn set_tell(&self, task: i64, id: &str, text: &str) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET tell_id = ?2, tell_text = ?3 WHERE id = ?1",
+            params![task, id, clip(text, 8000)],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn clear_tell(&self, task: i64) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET tell_id = NULL, tell_text = NULL WHERE id = ?1",
+            [task],
+        )?;
+        Ok(())
+    }
+
+    /// Counts a fix round for this piece of work.
+    pub(crate) fn take_work(&self, task: i64, work: &str) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET work_id = ?2, fix_rounds = fix_rounds + 1 WHERE id = ?1",
+            params![task, clip(work, 200)],
+        )?;
+        Ok(())
+    }
+
+    /// A retried task has its budgets again.
+    pub(crate) fn reset_budgets(&self, task: i64) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET attempts = 0, fix_rounds = 0, active_seconds = 0, checked_at = 0, fingerprint = NULL, asked = 0,
+               tell_id = NULL, tell_text = NULL, work_id = NULL WHERE id = ?1",
+            [task],
+        )?;
+        Ok(())
+    }
+
+    /// Until when the usage limit holds; it is the account's, so it holds for every task.
+    pub(crate) fn limit_until(&self) -> Result<Option<i64>, Error> {
+        Ok(self.meta("limit_until")?.and_then(|s| s.parse().ok()))
+    }
+
+    pub(crate) fn set_limit_until(&self, at: i64) -> Result<(), Error> {
+        self.db.execute(
+            "INSERT INTO meta VALUES ('limit_until', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1",
+            [at.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn notice(&self, task: Option<i64>, now: i64, kind: &str) -> Result<(), Error> {
+        notice(&self.db, task, now, kind)
+    }
+
+    /// What was not sent yet, oldest first: the program sends each and says so with `sent`.
+    pub fn notices(&self) -> Result<Vec<Notice>, Error> {
+        let mut q = self
+            .db
+            .prepare("SELECT id, task_id, at, kind FROM notice WHERE sent = 0 ORDER BY id")?;
+        let rows = q
+            .query_map([], |r| {
+                Ok(Notice {
+                    id: r.get(0)?,
+                    task: r.get(1)?,
+                    at: r.get(2)?,
+                    kind: r.get(3)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn sent(&self, notice: i64) -> Result<(), Error> {
+        self.db
+            .execute("UPDATE notice SET sent = 1 WHERE id = ?1", [notice])?;
+        Ok(())
+    }
+
     pub(crate) fn set_started(&self, session: i64) -> Result<(), Error> {
         self.db
             .execute("UPDATE session SET started = 1 WHERE id = ?1", [session])?;
@@ -599,12 +782,6 @@ impl Store {
             "UPDATE task SET attempts = attempts + 1 WHERE id = ?1",
             [task],
         )?;
-        Ok(())
-    }
-
-    pub(crate) fn forget_lost_sessions(&self, task: i64) -> Result<(), Error> {
-        self.db
-            .execute("UPDATE task SET attempts = 0 WHERE id = ?1", [task])?;
         Ok(())
     }
 
@@ -817,6 +994,14 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn notice(db: &Connection, task: Option<i64>, now: i64, kind: &str) -> Result<(), Error> {
+    db.execute(
+        "INSERT INTO notice (task_id, at, kind) VALUES (?1, ?2, ?3)",
+        params![task, now, kind],
+    )?;
+    Ok(())
 }
 
 fn event(

@@ -100,6 +100,8 @@ pub trait Runtime {
     fn stop(&mut self, session_id: &str) -> Result<(), Error>;
     fn status(&mut self, session_id: &str) -> Result<Status, Error>;
     fn events(&mut self, session_id: &str, since: u64) -> Result<Events, Error>;
+    /// A value that changes when a file of the workspace changes (the check-in of ADR 0052 A9).
+    fn fingerprint(&mut self, session_id: &str) -> Result<String, Error>;
     /// The names of the task VMs that exist.
     fn vms(&mut self) -> Result<Vec<String>, Error>;
     fn stop_vm(&mut self, vm: &str) -> Result<(), Error>;

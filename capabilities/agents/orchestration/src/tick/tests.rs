@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agents_forge::fake::FakeForge;
-use agents_forge::{Answer, IssueId};
+use agents_forge::{Answer, IssueId, Work};
 use agents_runtime::fake::FakeRuntime;
 use agents_runtime::{Event, Status};
 
@@ -86,6 +86,41 @@ impl World {
         (issue, task)
     }
 
+    fn scope(&mut self, id: &IssueId, path: &str) {
+        self.forge.issues.get_mut(id).expect("there").scope = vec![path.into()];
+    }
+
+    fn settings(&mut self, settings: &Settings) {
+        self.now += 120;
+        tick(
+            &mut self.store,
+            &mut self.runtime,
+            &mut self.forge,
+            settings,
+            self.now,
+        )
+        .expect("tick");
+    }
+
+    fn work(&mut self, task: i64, id: &str) {
+        let pr = self.store.task(task).expect("there").pr.expect("opened");
+        self.forge.prs.get_mut(&pr).expect("there").1 = PrState::Open {
+            work: Some(Work {
+                id: id.into(),
+                text: format!("check {id} failed"),
+            }),
+        };
+    }
+
+    fn notices(&self) -> Vec<String> {
+        self.store
+            .notices()
+            .expect("read")
+            .into_iter()
+            .map(|n| n.kind)
+            .collect()
+    }
+
     fn finished(&mut self) {
         self.runtime.set_status(Status::Finished {
             bundle: "/b".into(),
@@ -156,7 +191,8 @@ fn a_question_waits_without_a_slot_and_its_answer_is_delivered_once() {
 fn no_more_tasks_run_than_there_are_slots() {
     let mut w = World::new();
     for n in 1..=4 {
-        w.forge.add(n, "t", "b");
+        let id = w.forge.add(n, "t", "b");
+        w.scope(&id, &format!("dir{n}"));
     }
     for _ in 0..4 {
         w.tick();
@@ -507,4 +543,247 @@ fn a_merge_during_a_tick_is_done_not_cancelled() {
     )
     .expect("tick");
     assert_eq!(w.state(task), TaskState::Done);
+}
+
+#[test]
+fn priority_then_vacation_then_age_decide_who_goes_first() {
+    let mut w = World::new();
+    for n in 1..=4 {
+        w.forge.add(n, "t", "b");
+    }
+    let set = |w: &mut World, n: u64, priority: i64, vacation: bool| {
+        let issue = w
+            .forge
+            .issues
+            .values_mut()
+            .find(|i| i.id.number == n)
+            .expect("there");
+        (issue.priority, issue.vacation) = (priority, vacation);
+    };
+    set(&mut w, 3, 1, false);
+    set(&mut w, 4, 0, true);
+    w.tick();
+    w.tick();
+    // no scope is declared, so one task at a time: the one with the priority
+    assert_eq!(w.runtime.starts, 1);
+    let taken: Vec<u64> = w.forge.claims.keys().map(|i| i.number).collect();
+    assert_eq!(taken, vec![3]);
+    w.finished();
+    w.tick();
+    let task = w
+        .store
+        .tasks()
+        .expect("read")
+        .into_iter()
+        .find(|t| t.issue.number == 3)
+        .expect("there");
+    w.forge
+        .prs
+        .values_mut()
+        .for_each(|pr| pr.1 = PrState::Merged);
+    w.tick();
+    w.tick();
+    assert_eq!(w.state(task.id), TaskState::Done);
+    let taken: Vec<u64> = w.forge.claims.keys().map(|i| i.number).collect();
+    assert_eq!(taken, vec![3, 4]);
+}
+
+#[test]
+fn an_open_pull_request_holds_back_work_on_the_same_paths_only() {
+    let mut w = World::new();
+    let (first, task) = w.running();
+    w.scope(&first, "rust");
+    // the running task was taken with no scope: it overlaps everything until it is over
+    let second = w.forge.add(2, "t", "b");
+    w.scope(&second, "web");
+    w.tick();
+    assert_eq!(w.forge.claims.len(), 1);
+    w.store
+        .db
+        .execute("UPDATE task SET scope = 'rust' WHERE id = ?1", [task])
+        .expect("set");
+    w.finished();
+    w.tick();
+    w.tick();
+    assert_eq!(
+        w.forge.claims.len(),
+        2,
+        "other paths go on beside an open pull request"
+    );
+}
+
+#[test]
+fn a_task_waits_while_a_dependency_is_open() {
+    let mut w = World::new();
+    let id = w.forge.add(2, "t", "b");
+    w.forge.issues.get_mut(&id).expect("there").dependencies = vec![1];
+    w.forge.open.insert(1);
+    w.tick();
+    w.tick();
+    assert_eq!(w.state(1), TaskState::Queued);
+    w.forge.open.clear();
+    w.tick();
+    w.tick();
+    assert_eq!(w.state(1), TaskState::Running);
+}
+
+#[test]
+fn a_session_that_changes_nothing_is_asked_once() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    let settings = Settings {
+        check_in: 200,
+        ..Settings::default()
+    };
+    for _ in 0..3 {
+        w.settings(&settings);
+    }
+    assert_eq!(w.state(task), TaskState::Paused);
+    for _ in 0..2 {
+        w.settings(&settings);
+    }
+    assert_eq!(w.state(task), TaskState::Running);
+    let session = w.runtime.session_of("agent-t1").expect("the same one");
+    assert_eq!(session.messages.len(), 1);
+    assert!(session.messages[0].text.contains("progress summary"));
+    for _ in 0..6 {
+        w.settings(&settings);
+    }
+    assert_eq!(
+        w.state(task),
+        TaskState::Running,
+        "asked once, then only the hard stop ends it"
+    );
+}
+
+#[test]
+fn a_session_whose_files_change_goes_on() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    let settings = Settings {
+        check_in: 200,
+        ..Settings::default()
+    };
+    for n in 0..6 {
+        for session in w.runtime.sessions.values_mut() {
+            session.fingerprint = n.to_string();
+        }
+        w.settings(&settings);
+    }
+    assert_eq!(w.state(task), TaskState::Running);
+}
+
+#[test]
+fn the_hard_stop_counts_active_time_only_and_a_retry_starts_anew() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    let settings = Settings {
+        hard_stop: 1000,
+        ..Settings::default()
+    };
+    // a day without a tick counts as ten minutes
+    w.now += 86_400;
+    w.settings(&settings);
+    assert_eq!(w.state(task), TaskState::Running);
+    for _ in 0..4 {
+        w.settings(&settings);
+    }
+    assert_eq!(w.state(task), TaskState::Failed);
+    assert_eq!(w.notices(), vec!["task-failed"]);
+    w.store.request(task, Wanted::Retry, w.now).expect("ask");
+    for _ in 0..4 {
+        w.settings(&settings);
+    }
+    assert_eq!(w.state(task), TaskState::Running);
+}
+
+#[test]
+fn a_usage_limit_holds_every_task_until_the_reset() {
+    let mut w = World::new();
+    for n in 1..=3 {
+        let id = w.forge.add(n, "t", "b");
+        w.scope(&id, &format!("dir{n}"));
+    }
+    w.tick();
+    w.tick();
+    w.runtime.fail_status = Some(RuntimeError::Limit {
+        reset_at: Some(50_000),
+    });
+    w.tick();
+    let states = |w: &World| {
+        w.store
+            .tasks()
+            .expect("read")
+            .iter()
+            .map(|t| t.state)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        states(&w),
+        [
+            TaskState::WaitingLimit,
+            TaskState::WaitingLimit,
+            TaskState::Queued
+        ]
+    );
+    w.tick();
+    assert_eq!(
+        states(&w)[2],
+        TaskState::Queued,
+        "nothing new is taken at the limit"
+    );
+    assert_eq!(w.notices(), vec!["waiting-limit"]);
+    w.now = 50_000;
+    w.tick();
+    w.tick();
+    assert_eq!(states(&w)[..2], [TaskState::Running, TaskState::Running]);
+}
+
+#[test]
+fn ci_sends_a_task_back_twice_then_it_fails() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    w.finished();
+    w.tick();
+    for (round, id) in [(1, "a"), (2, "b")] {
+        w.work(task, id);
+        w.tick();
+        w.tick();
+        assert_eq!(w.state(task), TaskState::Running, "round {round}");
+        let session = w.runtime.session_of("agent-t1").expect("the same one");
+        assert_eq!(session.messages.len(), round);
+        assert!(session.messages[round - 1].text.contains(id));
+        w.finished();
+        w.tick();
+        // the same failing head is not a new round
+        w.tick();
+        assert_eq!(w.state(task), TaskState::PrOpen);
+    }
+    w.work(task, "c");
+    w.tick();
+    assert_eq!(w.state(task), TaskState::Failed);
+    assert_eq!(w.notices(), vec!["pr-opened", "task-failed"]);
+    w.forge
+        .prs
+        .values_mut()
+        .for_each(|pr| pr.1 = PrState::Merged);
+    w.tick();
+    assert_eq!(w.state(task), TaskState::Done, "a person finished it");
+}
+
+#[test]
+fn a_question_is_told_about_once() {
+    let mut w = World::new();
+    w.running();
+    w.runtime.set_status(Status::Asked {
+        text: "?".into(),
+        options: Vec::new(),
+    });
+    w.tick();
+    w.restart();
+    w.tick();
+    assert_eq!(w.notices(), vec!["question-asked"]);
+    let first = w.store.notices().expect("read")[0].id;
+    w.store.sent(first).expect("mark");
+    assert!(w.notices().is_empty());
 }

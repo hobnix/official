@@ -20,6 +20,8 @@ pub struct FakeForge {
     pub pushed: Vec<(String, String)>,
     /// pull request number -> (head branch, state)
     pub prs: BTreeMap<u64, (String, PrState)>,
+    /// Issue numbers that are open: a dependency on one of them is not met.
+    pub open: BTreeSet<u64>,
     pub not_ready: bool,
     /// Every changing call fails while set.
     pub broken: bool,
@@ -78,6 +80,12 @@ impl Forge for FakeForge {
             Some(i) if !self.withdrawn.contains(id) => Ok(IssueState::Ready {
                 title: i.title.clone(),
                 body: i.body.clone(),
+                open_dependencies: i
+                    .dependencies
+                    .iter()
+                    .copied()
+                    .filter(|d| self.open.contains(d))
+                    .collect(),
             }),
             _ => Ok(IssueState::Withdrawn),
         }
@@ -141,14 +149,15 @@ impl Forge for FakeForge {
             return Ok(*number);
         }
         let number = self.prs.len() as u64 + 100;
-        self.prs.insert(number, (pr.branch.clone(), PrState::Open));
+        self.prs
+            .insert(number, (pr.branch.clone(), PrState::Open { work: None }));
         Ok(number)
     }
 
     fn pr_state(&mut self, _id: &IssueId, pr: u64) -> Result<PrState, Error> {
         self.prs
             .get(&pr)
-            .map(|(_, state)| *state)
+            .map(|(_, state)| state.clone())
             .ok_or_else(|| Error("no such pull request".into()))
     }
 }
