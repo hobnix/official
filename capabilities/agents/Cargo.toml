@@ -23,8 +23,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # Own workspace root: the crate is built by itself, never as part of another folder's workspace. `default-members`: `cargo test` here (CI and
 # scripts/rust-build.sh) runs the tests of every member.
 [workspace]
-members = ["runtime", "forge", "orchestration"]
-default-members = [".", "runtime", "forge", "orchestration"]
+members = ["runtime", "forge", "github", "orchestration"]
+default-members = [".", "runtime", "forge", "github", "orchestration"]
 
 [profile.release]
 opt-level = "z"

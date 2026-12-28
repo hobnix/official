@@ -32,7 +32,7 @@ CREATE TABLE task (
   active_seconds INTEGER NOT NULL DEFAULT 0, seen_at INTEGER,
   checked_at INTEGER NOT NULL DEFAULT 0, fingerprint TEXT, asked INTEGER NOT NULL DEFAULT 0,
   -- a message the next resume delivers, and the last piece of work of the pull request that was taken
-  tell_id TEXT, tell_text TEXT, work_id TEXT,
+  tell_id TEXT, tell_text TEXT, work_id TEXT, released TEXT,
   wanted TEXT, paused_for TEXT, resume_at INTEGER, note TEXT NOT NULL DEFAULT '',
   label_shown TEXT, cleaned INTEGER NOT NULL DEFAULT 0
 );
@@ -51,6 +51,8 @@ CREATE TABLE question (
   n INTEGER NOT NULL, id TEXT NOT NULL, session_id INTEGER NOT NULL REFERENCES session (id),
   text TEXT NOT NULL, options TEXT NOT NULL, comment_id INTEGER, asked_at INTEGER NOT NULL,
   answer TEXT, answered_by INTEGER, delivered_at INTEGER,
+  -- set when the answer releases the held paths of this head
+  releases TEXT,
   PRIMARY KEY (task_id, n)
 );
 -- what a person is told about (`question-asked`, `pr-opened`, `waiting-limit`, `task-failed`), until it is sent
@@ -131,6 +133,7 @@ pub struct Task {
     pub(crate) tell: Option<(String, String)>,
     pub(crate) work_id: Option<String>,
     pub fix_rounds: u32,
+    pub(crate) released: Option<String>,
     pub(crate) paused_for: Option<String>,
     pub(crate) resume_at: Option<i64>,
     pub(crate) label_shown: Option<String>,
@@ -185,6 +188,7 @@ pub(crate) struct OpenQuestion {
     pub options: Vec<String>,
     pub comment: Option<u64>,
     pub answer: Option<String>,
+    pub releases: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,7 +238,7 @@ pub struct Store {
 }
 
 const TASK_COLUMNS: &str = "id, forge, repository, issue, state, title, body, text_hash, branch, pr, note, paused_for, resume_at, label_shown, priority, vacation, scope, \
-     created_at, active_seconds, seen_at, checked_at, fingerprint, asked, tell_id, tell_text, work_id, fix_rounds";
+     created_at, active_seconds, seen_at, checked_at, fingerprint, asked, tell_id, tell_text, work_id, fix_rounds, released";
 
 fn task_of(row: &Row<'_>) -> rusqlite::Result<Task> {
     let state: String = row.get(4)?;
@@ -274,6 +278,7 @@ fn task_of(row: &Row<'_>) -> rusqlite::Result<Task> {
             .zip(row.get::<_, Option<String>>(24)?),
         work_id: row.get(25)?,
         fix_rounds: row.get(26)?,
+        released: row.get(27)?,
     })
 }
 
@@ -715,7 +720,7 @@ impl Store {
     pub(crate) fn reset_budgets(&self, task: i64) -> Result<(), Error> {
         self.db.execute(
             "UPDATE task SET attempts = 0, fix_rounds = 0, active_seconds = 0, checked_at = 0, fingerprint = NULL, asked = 0,
-               tell_id = NULL, tell_text = NULL, work_id = NULL WHERE id = ?1",
+               tell_id = NULL, tell_text = NULL, work_id = NULL, released = NULL WHERE id = ?1",
             [task],
         )?;
         Ok(())
@@ -850,7 +855,7 @@ impl Store {
         Ok(self
             .db
             .query_row(
-                "SELECT n, id, text, options, comment_id, answer FROM question
+                "SELECT n, id, text, options, comment_id, answer, releases FROM question
                  WHERE task_id = ?1 AND delivered_at IS NULL ORDER BY n DESC LIMIT 1",
                 [task],
                 |r| {
@@ -862,6 +867,7 @@ impl Store {
                         options: options.lines().map(str::to_string).collect(),
                         comment: r.get::<_, Option<i64>>(4)?.map(i64::cast_unsigned),
                         answer: r.get(5)?,
+                        releases: r.get(6)?,
                     })
                 },
             )
@@ -901,6 +907,23 @@ impl Store {
                 options.join("\n"),
                 now
             ],
+        )?;
+        Ok(())
+    }
+
+    /// Marks the open question of a task as the one that releases held paths.
+    pub(crate) fn set_releases(&self, task: i64, head: &str) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE question SET releases = ?2 WHERE task_id = ?1 AND delivered_at IS NULL",
+            params![task, clip(head, 100)],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_released(&self, task: i64, head: &str) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET released = ?2 WHERE id = ?1",
+            params![task, head],
         )?;
         Ok(())
     }
