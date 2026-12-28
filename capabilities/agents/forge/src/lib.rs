@@ -69,6 +69,19 @@ pub struct Answer {
     pub user_id: u64,
 }
 
+/// What happened to a bundle (ADR 0055 V9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Push {
+    Done,
+    /// It changes paths that a listed person has to release, for exactly this head.
+    Held {
+        head: String,
+        paths: Vec<String>,
+    },
+    /// It breaks a rule the session can fix; the words say which.
+    Refused(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
     pub branch: String,
@@ -122,7 +135,14 @@ pub trait Forge {
     ) -> Result<Option<Answer>, Error>;
     fn mark_answered(&mut self, id: &IssueId, comment: u64) -> Result<(), Error>;
     /// Pushes a bundle of a task VM. The bundle is untrusted: the adapter checks it first (ADR 0055 V9).
-    fn push_bundle(&mut self, id: &IssueId, branch: &str, bundle: &str) -> Result<(), Error>;
+    /// `released` is the head whose held paths a person released.
+    fn push_bundle(
+        &mut self,
+        id: &IssueId,
+        branch: &str,
+        bundle: &str,
+        released: Option<&str>,
+    ) -> Result<Push, Error>;
     /// Opens the pull request of the branch, or returns the one that is there.
     fn open_pr(&mut self, id: &IssueId, pr: &PullRequest) -> Result<u64, Error>;
     fn pr_state(&mut self, id: &IssueId, pr: u64) -> Result<PrState, Error>;

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agents_forge::fake::FakeForge;
-use agents_forge::{Answer, IssueId, Work};
+use agents_forge::{Answer, IssueId, Push, Work};
 use agents_runtime::fake::FakeRuntime;
 use agents_runtime::{Event, Status};
 
@@ -516,8 +516,14 @@ impl Forge for MergesLate {
     fn mark_answered(&mut self, id: &IssueId, c: u64) -> Result<(), agents_forge::Error> {
         self.0.mark_answered(id, c)
     }
-    fn push_bundle(&mut self, id: &IssueId, b: &str, p: &str) -> Result<(), agents_forge::Error> {
-        self.0.push_bundle(id, b, p)
+    fn push_bundle(
+        &mut self,
+        id: &IssueId,
+        b: &str,
+        p: &str,
+        r: Option<&str>,
+    ) -> Result<Push, agents_forge::Error> {
+        self.0.push_bundle(id, b, p, r)
     }
     fn open_pr(&mut self, id: &IssueId, pr: &PullRequest) -> Result<u64, agents_forge::Error> {
         self.0.open_pr(id, pr)
@@ -786,4 +792,77 @@ fn a_question_is_told_about_once() {
     let first = w.store.notices().expect("read")[0].id;
     w.store.sent(first).expect("mark");
     assert!(w.notices().is_empty());
+}
+
+#[test]
+fn held_paths_wait_for_a_release_of_exactly_that_head() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    w.forge.refuses = Some(Push::Held {
+        head: "abc".into(),
+        paths: vec![".github/workflows/ci.yml".into()],
+    });
+    w.finished();
+    w.tick();
+    assert_eq!(w.state(task), TaskState::WaitingInput);
+    assert!(w.forge.pushed.is_empty());
+    assert!(w.forge.comments[&1].1.text.contains("ci.yml"));
+    w.forge.answers.insert(
+        "q-1-1".into(),
+        Answer {
+            text: "1".into(),
+            user_id: 5,
+        },
+    );
+    w.tick();
+    w.tick();
+    w.finished();
+    w.tick();
+    assert_eq!(w.state(task), TaskState::PrOpen);
+    assert_eq!(w.forge.pushed.len(), 1);
+}
+
+#[test]
+fn anything_but_the_release_sends_the_change_back() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    w.forge.refuses = Some(Push::Held {
+        head: "abc".into(),
+        paths: vec!["CLAUDE.md".into()],
+    });
+    w.finished();
+    w.tick();
+    w.forge.answers.insert(
+        "q-1-1".into(),
+        Answer {
+            text: "1 but not yet".into(),
+            user_id: 5,
+        },
+    );
+    w.tick();
+    w.tick();
+    let session = w.runtime.session_of("agent-t1").expect("there");
+    assert!(session.messages[0].text.contains("not released"));
+    w.finished();
+    w.tick();
+    assert_eq!(
+        w.state(task),
+        TaskState::WaitingInput,
+        "asked again, nothing pushed"
+    );
+    assert!(w.forge.pushed.is_empty());
+}
+
+#[test]
+fn a_refused_bundle_goes_back_to_the_session() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    w.forge.refuses = Some(Push::Refused("a commit message names an AI tool".into()));
+    w.finished();
+    w.tick();
+    w.tick();
+    w.tick();
+    assert_eq!(w.state(task), TaskState::Running);
+    let session = w.runtime.session_of("agent-t1").expect("there");
+    assert!(session.messages[0].text.contains("AI tool"));
 }

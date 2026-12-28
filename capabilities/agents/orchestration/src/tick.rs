@@ -4,7 +4,7 @@
 use std::fs::{File, OpenOptions, TryLockError};
 use std::os::unix::fs::OpenOptionsExt;
 
-use agents_forge::{Forge, IssueState, Label, PrState, PullRequest, Question, Work};
+use agents_forge::{Forge, IssueState, Label, PrState, PullRequest, Push, Question, Work};
 use agents_runtime::{Activity, Error as RuntimeError, Message, Runtime, Start, Status};
 
 use crate::schedule;
@@ -597,7 +597,17 @@ impl Tick<'_> {
                 title,
                 body,
             } => {
-                self.forge.push_bundle(&task.issue, &task.branch, &bundle)?;
+                let released = task.released.as_deref();
+                match self
+                    .forge
+                    .push_bundle(&task.issue, &task.branch, &bundle, released)?
+                {
+                    Push::Done => {}
+                    Push::Held { head, paths } => {
+                        return self.held(task, session.id, &head, &paths);
+                    }
+                    Push::Refused(why) => return self.refused(task, &session.runtime_id, &why),
+                }
                 let pr = self.forge.open_pr(
                     &task.issue,
                     &PullRequest {
@@ -657,6 +667,64 @@ impl Tick<'_> {
         Ok(())
     }
 
+    /// V9: a change of a held path waits for a listed person, like a question.
+    fn held(
+        &mut self,
+        task: &Task,
+        session: i64,
+        head: &str,
+        paths: &[String],
+    ) -> Result<(), Stop> {
+        let listed: Vec<String> = paths
+            .iter()
+            .take(20)
+            .map(|p| format!("- `{}`", clip(p, 200).replace(['`', '\n'], "?")))
+            .collect();
+        let text = format!(
+            "The change touches paths that only you release ({} in all):\n\n{}",
+            paths.len(),
+            listed.join("\n")
+        );
+        let options = ["release the change".to_string(), "send it back".to_string()];
+        self.store
+            .add_question(task, session, &text, &options, self.now)?;
+        self.store.set_releases(task.id, head)?;
+        self.stop_session(task)?;
+        self.store
+            .transition(task.id, TaskState::WaitingInput, self.now, "held paths")?;
+        let waiting = self.store.task(task.id)?;
+        self.waiting_input(&waiting)
+    }
+
+    /// The bundle breaks a rule: the session gets it back, as often as a failing CI.
+    fn refused(&mut self, task: &Task, session_id: &str, why: &str) -> Result<(), Stop> {
+        if task.fix_rounds >= MAX_FIX_ROUNDS {
+            self.store.transition(
+                task.id,
+                TaskState::Failed,
+                self.now,
+                "the bundle was refused too often",
+            )?;
+            return Ok(());
+        }
+        let round = task.fix_rounds + 1;
+        self.runtime.stop(session_id)?;
+        self.store.take_work(task.id, &format!("refused-{round}"))?;
+        self.store.set_tell(
+            task.id,
+            &format!("refused-{}-{round}", task.id),
+            &format!("Your commits were not pushed: {why}"),
+        )?;
+        self.store.transition(
+            task.id,
+            TaskState::Paused,
+            self.now,
+            "the bundle was refused",
+        )?;
+        self.store.set_paused_for(task.id, "refused")?;
+        Ok(())
+    }
+
     fn replace_session(&mut self, task: &Task, session: i64, why: &str) -> Result<(), Stop> {
         if self.store.lost_sessions(task.id)? + 1 >= MAX_SESSIONS {
             self.store.transition(
@@ -705,8 +773,20 @@ impl Tick<'_> {
         let Some(answer) = self.forge.answer(&task.issue, &question.id, comment)? else {
             return Ok(());
         };
+        let words = match &question.releases {
+            None => answer.text,
+            // only the plain number releases: anything else sends it back
+            Some(head) if answer.text.trim().trim_end_matches('.') == "1" => {
+                self.store.set_released(task.id, head)?;
+                "The held paths were released. End your turn without further changes.".to_string()
+            }
+            Some(_) => format!(
+                "The held paths were not released. Take those changes out of your commits. The answer: {}",
+                answer.text
+            ),
+        };
         self.store
-            .set_answer(task.id, question.n, &answer.text, answer.user_id)?;
+            .set_answer(task.id, question.n, &words, answer.user_id)?;
         self.forge.mark_answered(&task.issue, comment)?;
         self.store
             .transition(task.id, TaskState::ResumePending, self.now, "")?;
@@ -724,7 +804,12 @@ impl Tick<'_> {
 
     /// A pause for the sign-in ends by itself once it is there again (ADR 0053 R4); a person's pause does not.
     fn paused(&mut self, task: &Task) -> Result<(), Stop> {
-        if self.ready && matches!(task.paused_for.as_deref(), Some("sign-in" | "check-in")) {
+        if self.ready
+            && matches!(
+                task.paused_for.as_deref(),
+                Some("sign-in" | "check-in" | "refused")
+            )
+        {
             self.store
                 .transition(task.id, TaskState::ResumePending, self.now, "")?;
         }

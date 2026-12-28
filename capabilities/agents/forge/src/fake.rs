@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    Answer, Error, Forge, Issue, IssueId, IssueState, Label, PrState, PullRequest, Question,
+    Answer, Error, Forge, Issue, IssueId, IssueState, Label, PrState, PullRequest, Push, Question,
 };
 
 #[derive(Debug, Default)]
@@ -18,6 +18,8 @@ pub struct FakeForge {
     /// question id -> answer
     pub answers: BTreeMap<String, Answer>,
     pub pushed: Vec<(String, String)>,
+    /// What the next pushes answer instead of `Done`; a held head that is released is pushed.
+    pub refuses: Option<Push>,
     /// pull request number -> (head branch, state)
     pub prs: BTreeMap<u64, (String, PrState)>,
     /// Issue numbers that are open: a dependency on one of them is not met.
@@ -133,10 +135,21 @@ impl Forge for FakeForge {
         Ok(())
     }
 
-    fn push_bundle(&mut self, _id: &IssueId, branch: &str, bundle: &str) -> Result<(), Error> {
+    fn push_bundle(
+        &mut self,
+        _id: &IssueId,
+        branch: &str,
+        bundle: &str,
+        released: Option<&str>,
+    ) -> Result<Push, Error> {
         self.working()?;
+        match &self.refuses {
+            Some(Push::Held { head, .. }) if released == Some(head.as_str()) => {}
+            Some(refused) => return Ok(refused.clone()),
+            None => {}
+        }
         self.pushed.push((branch.into(), bundle.into()));
-        Ok(())
+        Ok(Push::Done)
     }
 
     fn open_pr(&mut self, _id: &IssueId, pr: &PullRequest) -> Result<u64, Error> {
