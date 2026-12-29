@@ -16,6 +16,8 @@ hobnix-pkg-command = { git = "https://github.com/hobnix/core", tag = "v0.15.0-be
 serde_json = "1"
 # the store and the states of a task; bundles SQLite
 agents-orchestration = { path = "orchestration" }
+# the forward proxy the task VMs go out through (ADR 0055 V7), run by this program in the proxy instance
+agents-proxy = { path = "proxy" }
 # HTTPS to GitHub: the SDK's own client speaks plain http only. rustls (with aws-lc-rs, which is C) and the CA list built into the program: no
 # OpenSSL, nothing of the server.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
@@ -25,8 +27,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 # Own workspace root: the crate is built by itself, never as part of another folder's workspace. `default-members`: `cargo test` here (CI and
 # scripts/rust-build.sh) runs the tests of every member.
 [workspace]
-members = ["runtime", "forge", "github", "orchestration", "vm"]
-default-members = [".", "runtime", "forge", "github", "orchestration", "vm"]
+members = ["runtime", "forge", "github", "orchestration", "proxy", "vm"]
+default-members = [".", "runtime", "forge", "github", "orchestration", "proxy", "vm"]
 
 [profile.release]
 opt-level = "z"
