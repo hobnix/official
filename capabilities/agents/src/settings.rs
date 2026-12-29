@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const KEYS: [&str; 10] = [
+pub const KEYS: [&str; 11] = [
     "app-id",
     "installation-id",
     "owners",
@@ -15,6 +15,7 @@ pub const KEYS: [&str; 10] = [
     "uplink",
     "pool",
     "slots",
+    "memory",
     "model",
     "effort",
 ];
@@ -35,6 +36,8 @@ pub struct Settings {
     pub pool: String,
     /// Tasks at once (ADR 0055: at most two).
     pub slots: u32,
+    /// Memory of one task VM, in GiB (ADR 0055 V3: 8 as a start).
+    pub memory: u32,
     pub model: String,
     pub effort: String,
 }
@@ -50,6 +53,7 @@ impl Default for Settings {
             uplink: String::new(),
             pool: String::new(),
             slots: 2,
+            memory: 8,
             model: String::new(),
             effort: String::new(),
         }
@@ -125,6 +129,12 @@ impl Settings {
                     .filter(|n| *n <= 2)
                     .ok_or("at most 2 task VMs run at once")?;
             }
+            "memory" => {
+                self.memory = u32::try_from(number(value)?)
+                    .ok()
+                    .filter(|n| (4..=32).contains(n))
+                    .ok_or("memory of a task VM: 4 to 32 (GiB)")?;
+            }
             "model" => self.model = word(value)?,
             "effort" => self.effort = word(value)?,
             _ => {
@@ -151,6 +161,7 @@ impl Settings {
             "uplink": text(self.uplink.clone()),
             "pool": text(self.pool.clone()),
             "slots": self.slots.to_string(),
+            "memory": self.memory.to_string(),
             "model": text(self.model.clone()),
             "effort": text(self.effort.clone()),
         })
@@ -194,6 +205,9 @@ mod tests {
         }
         for (key, value) in [
             ("slots", "3"),
+            ("memory", "2"),
+            ("memory", "64"),
+            ("memory", "6GiB"),
             ("repositories", "core"),
             ("pool", "a b"),
             ("uplink", "-x"),
@@ -202,6 +216,7 @@ mod tests {
             assert!(s.set(key, value).is_err(), "{key} {value}");
         }
         assert!(s.missing().is_empty());
+        s.set("memory", "6").expect("memory");
         let shown = s.shown();
         assert_eq!(shown["owners"], "3,4");
         assert!(

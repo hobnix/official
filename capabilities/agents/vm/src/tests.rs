@@ -189,7 +189,8 @@ impl Host for Fake {
             ["start", vm] | ["stop", vm] => {
                 let mut state = self.state.lock().expect("lock");
                 state.vms.insert((*vm).into(), args[0] == "start");
-                if args[0] == "stop" {
+                // the one unit flag stands for the other VMs: the sign-in VM runs none, and stopping it ends none
+                if args[0] == "stop" && *vm != "agent-signin" {
                     state.active = false;
                 }
                 ok(String::new())
@@ -534,8 +535,26 @@ fn ready_needs_a_closed_network_the_sign_in_vm_and_a_login() {
         .vms
         .insert("agent-signin".into(), false);
     assert_eq!(w.runtime.ready(), Ok(()));
+    let running = |w: &World| w.fake.state.lock().expect("lock").vms["agent-signin"];
+    assert!(!running(&w), "stopped again");
+    let start = |w: &World| {
+        let mut state = w.fake.state.lock().expect("lock");
+        state.vms.insert("agent-signin".into(), true);
+    };
+    start(&w);
+    assert_eq!(w.runtime.ready(), Ok(()));
+    assert!(running(&w), "one that already ran stays");
     w.fake.state.lock().expect("lock").signed_in = false;
     assert_eq!(w.runtime.ready(), Err(Error::Auth));
+    assert!(running(&w), "also then");
+    w.fake
+        .state
+        .lock()
+        .expect("lock")
+        .vms
+        .insert("agent-signin".into(), false);
+    assert_eq!(w.runtime.ready(), Err(Error::Auth));
+    assert!(!running(&w), "stopped after a failed check too");
 }
 
 type Change = fn(&mut Value);

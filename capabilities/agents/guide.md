@@ -39,6 +39,19 @@ sudo hs ext agents set pool <pool>
 
 `uplink` is the bridge of your network that has internet access. Only the marks, answers and reviews of the users in `owners` count.
 
+## Fit the server's memory
+Each running task takes a VM with 8 GiB of memory, and two tasks can run at once. With little free memory, run one task at a time:
+
+```bash
+sudo hs ext agents set slots 1
+```
+
+A task VM can also get less memory, from 4 GiB up. Whether that is enough depends on what a task builds.
+
+```bash
+sudo hs ext agents set memory 6
+```
+
 ## Make the closed network
 The task VMs get a network of their own. From it they reach one thing: a proxy that lets through a short list of hosts, such as GitHub and the Claude service.
 
