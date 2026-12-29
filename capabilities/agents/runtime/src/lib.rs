@@ -12,6 +12,12 @@ pub struct Start {
     pub session_id: String,
     pub vm: String,
     pub prompt: String,
+    /// A git bundle of the base branch on the server: the only way the source reaches the session (ADR 0055 V9).
+    pub source: String,
+    /// The commit the task starts from.
+    pub base: String,
+    /// The task's branch.
+    pub branch: String,
 }
 
 /// A message to a session. A message whose `id` the session already got is not delivered again.

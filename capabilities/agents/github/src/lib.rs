@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use agents_forge::{
     Answer, Error, Forge, Issue, IssueId, IssueState, Label, PrState, PullRequest, Push, Question,
-    Work,
+    Source, Work,
 };
 use serde_json::{Value, json};
 
@@ -87,6 +87,16 @@ fn plain_repository(name: &str) -> bool {
 }
 
 impl GitHub {
+    fn git(&self, id: &IssueId) -> Git {
+        let dir = self.config.git_dir.clone();
+        Git {
+            remote: format!("{}{}.git", self.config.remote, id.repository),
+            bare: dir.join(id.repository.replace('/', "_")),
+            dir,
+            user: self.config.git_user,
+        }
+    }
+
     pub fn new(config: Config, key_pem: &str) -> Result<Self, Error> {
         if let Some(bad) = config.repositories.iter().find(|r| !plain_repository(r)) {
             return Err(Error(format!("not a repository name: {bad}")));
@@ -422,30 +432,45 @@ impl Forge for GitHub {
         Ok(())
     }
 
+    fn source(&mut self, id: &IssueId) -> Result<Source, Error> {
+        self.repository(id)?;
+        let token = self.api.token()?;
+        let (bundle, base) = self.git(id).source(
+            &token,
+            &self.config.base_branch,
+            &format!("source-{}.bundle", id.number),
+        )?;
+        Ok(Source {
+            bundle: bundle.to_string_lossy().into_owned(),
+            base,
+        })
+    }
+
     fn push_bundle(
         &mut self,
         id: &IssueId,
         branch: &str,
+        base: &str,
         bundle: &str,
         released: Option<&str>,
     ) -> Result<Push, Error> {
         self.repository(id)?;
+        if base.len() < 7 || !base.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(Error(
+                "no commit is recorded that the task started from".into(),
+            ));
+        }
         let allowed = |c: char| c.is_ascii_alphanumeric() || "-/".contains(c);
         if !branch.starts_with("agent/") || !branch.chars().all(allowed) {
             return Err(Error(format!("not a task branch: {branch}")));
         }
         let token = self.api.token()?;
-        let dir = self.config.git_dir.clone();
-        let git = Git {
-            remote: format!("{}{}.git", self.config.remote, id.repository),
-            bare: dir.join(id.repository.replace('/', "_")),
-            dir,
-            user: self.config.git_user,
-        };
+        let git = self.git(id);
         git.push(
             &token,
             &Wanted {
                 base: &self.config.base_branch,
+                start: base,
                 branch,
                 bundle: Path::new(bundle),
                 max: self.config.max_bundle,
