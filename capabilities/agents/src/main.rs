@@ -177,7 +177,31 @@ fn table() -> Commands {
     )
 }
 
+fn proxy() -> ExitCode {
+    let mut args = std::env::args().skip(2);
+    let Some(listen) = args.next() else {
+        let _ = writeln!(
+            std::io::stderr(),
+            "usage: agents --proxy <address:port> [<file of host names>]"
+        );
+        return ExitCode::from(2);
+    };
+    let served = agents_proxy::hosts(args.next().as_deref().map(Path::new))
+        .and_then(|hosts| agents_proxy::serve(&listen, hosts));
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr(), "proxy: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    // in the proxy instance (ADR 0055 V7), never started by the core: `agents --proxy <address:port> [<file of host names>]`
+    if std::env::args().nth(1).as_deref() == Some("--proxy") {
+        return proxy();
+    }
     // for the author, never used by the core (it starts the program without arguments): the rows commands.tsv must hold
     if std::env::args().nth(1).as_deref() == Some("--commands-tsv") {
         return match std::io::stdout().write_all(table().tsv().as_bytes()) {
