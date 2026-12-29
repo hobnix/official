@@ -200,7 +200,8 @@ impl Host for Fake {
             }
             ["file", "push", .., from, to] => {
                 let path = to.find('/').map(|at| &to[at..]).expect("a path");
-                let to = PathBuf::from(self.inside(path));
+                // always below the stand-in's folder, whatever the path: a test never writes to this machine
+                let to = self.root.join(path.trim_start_matches('/'));
                 std::fs::create_dir_all(to.parent().expect("parent")).expect("folder");
                 std::fs::copy(from, to).expect("copy");
                 ok(String::new())
