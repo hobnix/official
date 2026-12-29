@@ -30,7 +30,7 @@ fn runtime(settings: &Settings) -> Result<VmRuntime<Incus>, String> {
         signin_vm: "agent-signin".into(),
         cpus: 4,
         memory: "8GiB".into(),
-        disk: "40GiB".into(),
+        disk: "80GiB".into(),
         uid: 1000,
         gid: 1000,
         home: "/home/agent".into(),

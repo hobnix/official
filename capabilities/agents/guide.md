@@ -1,0 +1,80 @@
+# Set up Hobnix Agents
+
+Hobnix Agents will have Claude Code work on GitHub issues, each task in a virtual machine of its own, and open a pull request that you review and merge. **It does not work on issues yet:** this guide covers what can be set up today.
+
+Not tested on hardware yet.
+
+## Before you start
+- a server with the `agents` package installed and a ZFS pool for virtual machines
+- a GitHub App that you own, installed only on the repositories the agents work in; note its app id and installation id
+- your GitHub user id (the number `id` at `https://api.github.com/users/<login>`)
+- a rule on each repository that only a person merges into the base branch: set it before any key goes on the server
+
+## Set the values
+Run each command with your own value.
+
+```bash
+sudo hs ext agents set app-id <app-id>
+```
+
+```bash
+sudo hs ext agents set installation-id <installation-id>
+```
+
+```bash
+sudo hs ext agents set owners <user-id>
+```
+
+```bash
+sudo hs ext agents set repositories <owner>/<name>
+```
+
+```bash
+sudo hs ext agents set uplink <bridge>
+```
+
+```bash
+sudo hs ext agents set pool <pool>
+```
+
+`uplink` is the bridge of your network that has internet access. Only the marks, answers and reviews of the users in `owners` count.
+
+## Make the closed network
+The task VMs get a network of their own. From it they reach one thing: a proxy that lets through a short list of hosts, such as GitHub and the Claude service.
+
+```bash
+sudo hs ext agents setup
+```
+
+The command can be run again at any time. No VM starts while the network differs from what the command makes, also after a change by hand.
+
+## What is still missing
+- an image for the task VMs, and the VM where you sign in to Claude
+- the GitHub App key: the package cannot take it yet
+- a timer: nothing runs by itself
+
+## Know the risks
+- A task spends the usage of your Claude account. Use your own account only.
+- An allowed host can still carry data out of a task VM.
+- Read every pull request before you merge it. Do not keep secrets in CI that a pull request can read.
+
+## Check that it worked
+
+```bash
+sudo hs ext agents settings
+```
+
+```bash
+sudo hs ext agents tick
+```
+
+`settings` shows your values. `tick` answers `not-configured` with the names that are missing, or `no-key` once all are set.
+
+## If something goes wrong
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `set first: uplink, pool` | `setup` needs both values | set them and run `setup` again |
+| `the task network is not as it must be` | the network was changed or only half made | run `sudo hs ext agents setup` |
+
+## Next
+- [Containers and apps](containers-and-apps.md)
