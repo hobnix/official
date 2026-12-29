@@ -520,9 +520,7 @@ fn a_clean_bundle_is_pushed_and_the_token_does_not_stay() {
     let (remote, work) = repositories(&dir);
     commit(&work, "b", "feat: b");
     let file = bundle(&dir, &work, &["develop..agent/5-do-it"]);
-    let pushed = github
-        .push_bundle(&id(), "agent/5-do-it", &file, None)
-        .expect("push");
+    let pushed = push(&mut github, &dir, &file, None).expect("push");
     assert_eq!(pushed, Push::Done);
     assert_eq!(
         git(&remote, &["rev-parse", "agent/5-do-it"]),
@@ -542,14 +540,14 @@ fn a_bundle_that_breaks_a_rule_is_not_pushed() {
     );
     let file = bundle(&dir, &work, &["develop..agent/5-do-it"]);
     assert!(matches!(
-        github.push_bundle(&id(), "agent/5-do-it", &file, None),
+        push(&mut github, &dir, &file, None),
         Ok(Push::Refused(_))
     ));
     // another branch beside the task's
     git(&work, &["branch", "other"]);
     let file = bundle(&dir, &work, &["develop..agent/5-do-it", "other"]);
     assert!(matches!(
-        github.push_bundle(&id(), "agent/5-do-it", &file, None),
+        push(&mut github, &dir, &file, None),
         Ok(Push::Refused(_))
     ));
     assert!(git(&remote, &["branch", "--list", "agent/*"]).is_empty());
@@ -564,21 +562,14 @@ fn a_held_path_needs_the_release_of_that_head_also_when_taken_back() {
     git(&work, &["commit", "--quiet", "-m", "take it back"]);
     commit(&work, "c", "feat: c");
     let file = bundle(&dir, &work, &["develop..agent/5-do-it"]);
-    let Push::Held { head, paths } = github
-        .push_bundle(&id(), "agent/5-do-it", &file, None)
-        .expect("read")
-    else {
+    let Push::Held { head, paths } = push(&mut github, &dir, &file, None).expect("read") else {
         panic!("held expected");
     };
     assert_eq!(paths, vec![".github/workflows/x.yml"]);
-    let other = github
-        .push_bundle(&id(), "agent/5-do-it", &file, Some("0000"))
-        .expect("read");
+    let other = push(&mut github, &dir, &file, Some("0000")).expect("read");
     assert!(matches!(other, Push::Held { .. }));
     assert_eq!(
-        github
-            .push_bundle(&id(), "agent/5-do-it", &file, Some(&head))
-            .expect("push"),
+        push(&mut github, &dir, &file, Some(&head)).expect("push"),
         Push::Done
     );
     assert_eq!(git(&remote, &["rev-parse", "agent/5-do-it"]), head);
@@ -603,11 +594,7 @@ fn a_branch_a_person_added_to_is_never_forced() {
         &["commit", "--quiet", "--amend", "-m", "feat: b, rewritten"],
     );
     let file = bundle(&dir, &work, &["develop..agent/5-do-it"]);
-    assert!(
-        github
-            .push_bundle(&id(), "agent/5-do-it", &file, None)
-            .is_err()
-    );
+    assert!(push(&mut github, &dir, &file, None).is_err());
 }
 
 #[test]
@@ -621,8 +608,37 @@ fn a_held_path_added_by_the_merge_commit_itself_is_found() {
     git(&work, &["merge", "--quiet", "--no-commit", "side"]);
     commit(&work, ".github/x", "merge");
     let file = bundle(&dir, &work, &["develop..agent/5-do-it"]);
-    let pushed = github
-        .push_bundle(&id(), "agent/5-do-it", &file, None)
-        .expect("read");
+    let pushed = push(&mut github, &dir, &file, None).expect("read");
     assert!(matches!(pushed, Push::Held { paths, .. } if paths == [".github/x"]));
+}
+
+/// The push of the task's branch, which started from the first commit of `develop`.
+fn push(github: &mut GitHub, dir: &Dir, file: &str, released: Option<&str>) -> Result<Push, Error> {
+    let base = git(&dir.0.join("remotes/o/r.git"), &["rev-parse", "develop"]);
+    github.push_bundle(&id(), "agent/5-do-it", &base, file, released)
+}
+
+#[test]
+fn the_source_is_a_bundle_that_clones_and_a_push_must_descend_from_it() {
+    let (_server, mut github, dir) = world();
+    let (remote, work) = repositories(&dir);
+    let source = github.source(&id()).expect("source");
+    assert_eq!(source.base, git(&remote, &["rev-parse", "develop"]));
+    let clone = dir.0.join("clone");
+    git(
+        &dir.0,
+        &[
+            "clone",
+            "--quiet",
+            &source.bundle,
+            clone.to_str().expect("path"),
+        ],
+    );
+    assert_eq!(git(&clone, &["rev-parse", "HEAD"]), source.base);
+    commit(&work, "b", "feat: b");
+    let file = bundle(&dir, &work, &["develop..agent/5-do-it"]);
+    let elsewhere = github
+        .push_bundle(&id(), "agent/5-do-it", "1111111", &file, None)
+        .expect("read");
+    assert!(matches!(elsewhere, Push::Refused(_)));
 }

@@ -516,14 +516,18 @@ impl Forge for MergesLate {
     fn mark_answered(&mut self, id: &IssueId, c: u64) -> Result<(), agents_forge::Error> {
         self.0.mark_answered(id, c)
     }
+    fn source(&mut self, id: &IssueId) -> Result<agents_forge::Source, agents_forge::Error> {
+        self.0.source(id)
+    }
     fn push_bundle(
         &mut self,
         id: &IssueId,
         b: &str,
+        base: &str,
         p: &str,
         r: Option<&str>,
     ) -> Result<Push, agents_forge::Error> {
-        self.0.push_bundle(id, b, p, r)
+        self.0.push_bundle(id, b, base, p, r)
     }
     fn open_pr(&mut self, id: &IssueId, pr: &PullRequest) -> Result<u64, agents_forge::Error> {
         self.0.open_pr(id, pr)

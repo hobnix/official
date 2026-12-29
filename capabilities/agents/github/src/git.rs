@@ -87,7 +87,15 @@ impl Git {
         let what = args.iter().find(|a| {
             matches!(
                 **a,
-                "init" | "bundle" | "fetch" | "merge-base" | "rev-list" | "log" | "push"
+                "init"
+                    | "rev-parse"
+                    | "symbolic-ref"
+                    | "bundle"
+                    | "fetch"
+                    | "merge-base"
+                    | "rev-list"
+                    | "log"
+                    | "push"
             )
         });
         let why: String = String::from_utf8_lossy(&out.stderr)
@@ -130,6 +138,33 @@ impl Git {
         self.run(&all).map(|_| ())
     }
 
+    /// A bundle of the base branch as it is now, and its head: what a task VM starts from.
+    pub fn source(
+        &self,
+        token: &str,
+        base_branch: &str,
+        name: &str,
+    ) -> Result<(PathBuf, String), Error> {
+        let git_dir = self.prepare()?;
+        let fetch = format!("+refs/heads/{base_branch}:refs/heads/{base_branch}");
+        self.with_token(
+            token,
+            &git_dir,
+            &["fetch", "--quiet", "--no-tags", &self.remote, &fetch],
+        )?;
+        let head_ref = format!("refs/heads/{base_branch}");
+        let head = self.run(&[&git_dir, "rev-parse", "--verify", &head_ref])?;
+        let head = String::from_utf8_lossy(&head).trim().to_string();
+        // HEAD of the bundle, so that a clone of it has a branch
+        self.run(&[&git_dir, "symbolic-ref", "HEAD", &head_ref])?;
+        let file = self.dir.join(name);
+        let path = file.to_string_lossy().into_owned();
+        self.run(&[
+            &git_dir, "bundle", "create", "--quiet", &path, "HEAD", &head_ref,
+        ])?;
+        Ok((file, head))
+    }
+
     /// Checks the bundle and pushes it, never by force. `released` is the head whose held paths a person released.
     pub fn push(&self, token: &str, wanted: &Wanted<'_>) -> Result<Push, Error> {
         let git_dir = self.prepare()?;
@@ -169,17 +204,19 @@ impl Git {
         )?;
         let fetch = format!("+{branch_ref}:refs/agents/bundle");
         self.run(&[&git_dir, "fetch", "--quiet", "--no-tags", &file, &fetch])?;
+        // V9: it descends from the commit the task started from
         if self
             .run(&[
                 &git_dir,
                 "merge-base",
-                "refs/agents/base",
+                "--is-ancestor",
+                wanted.start,
                 "refs/agents/bundle",
             ])
             .is_err()
         {
             return Ok(Push::Refused(format!(
-                "the branch does not come from {}",
+                "the branch does not come from the {} the task started from",
                 wanted.base
             )));
         }
@@ -238,6 +275,8 @@ impl Git {
 
 pub(crate) struct Wanted<'a> {
     pub base: &'a str,
+    /// The recorded commit.
+    pub start: &'a str,
     pub branch: &'a str,
     pub bundle: &'a Path,
     pub max: u64,

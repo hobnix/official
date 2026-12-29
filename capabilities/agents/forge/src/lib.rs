@@ -82,6 +82,13 @@ pub enum Push {
     Refused(String),
 }
 
+/// The source of a task: a bundle of the base branch and its head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    pub bundle: String,
+    pub base: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullRequest {
     pub branch: String,
@@ -135,11 +142,14 @@ pub trait Forge {
     ) -> Result<Option<Answer>, Error>;
     fn mark_answered(&mut self, id: &IssueId, comment: u64) -> Result<(), Error>;
     /// Pushes a bundle of a task VM. The bundle is untrusted: the adapter checks it first (ADR 0055 V9).
-    /// `released` is the head whose held paths a person released.
+    /// The base branch as it is now, for a new session.
+    fn source(&mut self, id: &IssueId) -> Result<Source, Error>;
+    /// `base` is the commit the task started from; `released` the head whose held paths a person released.
     fn push_bundle(
         &mut self,
         id: &IssueId,
         branch: &str,
+        base: &str,
         bundle: &str,
         released: Option<&str>,
     ) -> Result<Push, Error>;

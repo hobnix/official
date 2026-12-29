@@ -134,6 +134,8 @@ pub struct Task {
     pub(crate) work_id: Option<String>,
     pub fix_rounds: u32,
     pub(crate) released: Option<String>,
+    /// The commit the current session started from.
+    pub(crate) base: Option<String>,
     pub(crate) paused_for: Option<String>,
     pub(crate) resume_at: Option<i64>,
     pub(crate) label_shown: Option<String>,
@@ -238,7 +240,7 @@ pub struct Store {
 }
 
 const TASK_COLUMNS: &str = "id, forge, repository, issue, state, title, body, text_hash, branch, pr, note, paused_for, resume_at, label_shown, priority, vacation, scope, \
-     created_at, active_seconds, seen_at, checked_at, fingerprint, asked, tell_id, tell_text, work_id, fix_rounds, released";
+     created_at, active_seconds, seen_at, checked_at, fingerprint, asked, tell_id, tell_text, work_id, fix_rounds, released, base_commit";
 
 fn task_of(row: &Row<'_>) -> rusqlite::Result<Task> {
     let state: String = row.get(4)?;
@@ -279,6 +281,7 @@ fn task_of(row: &Row<'_>) -> rusqlite::Result<Task> {
         work_id: row.get(25)?,
         fix_rounds: row.get(26)?,
         released: row.get(27)?,
+        base: row.get(28)?,
     })
 }
 
@@ -916,6 +919,14 @@ impl Store {
         self.db.execute(
             "UPDATE question SET releases = ?2 WHERE task_id = ?1 AND delivered_at IS NULL",
             params![task, clip(head, 100)],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn set_base(&self, task: i64, base: &str) -> Result<(), Error> {
+        self.db.execute(
+            "UPDATE task SET base_commit = ?2 WHERE id = ?1",
+            params![task, clip(base, 100)],
         )?;
         Ok(())
     }

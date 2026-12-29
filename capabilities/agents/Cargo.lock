@@ -41,6 +41,14 @@ name = "agents-runtime"
 version = "0.1.0"
 
 [[package]]
+name = "agents-vm"
+version = "0.1.0"
+dependencies = [
+ "agents-runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "aws-lc-rs"
 version = "1.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

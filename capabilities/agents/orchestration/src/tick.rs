@@ -435,9 +435,14 @@ impl Tick<'_> {
         let answered = question
             .as_ref()
             .and_then(|q| q.answer.as_deref().map(|a| (q.text.as_str(), a)));
+        let source = self.forge.source(&task.issue)?;
+        self.store.set_base(task.id, &source.base)?;
         let task = &self.store.task(task.id)?;
         self.runtime
             .start(&Start {
+                source: source.bundle,
+                base: source.base,
+                branch: task.branch.clone(),
                 session_id: session.runtime_id.clone(),
                 vm: task.vm(),
                 prompt: prompt(task, &session.handoff, answered),
@@ -598,10 +603,13 @@ impl Tick<'_> {
                 body,
             } => {
                 let released = task.released.as_deref();
-                match self
-                    .forge
-                    .push_bundle(&task.issue, &task.branch, &bundle, released)?
-                {
+                match self.forge.push_bundle(
+                    &task.issue,
+                    &task.branch,
+                    task.base.as_deref().unwrap_or_default(),
+                    &bundle,
+                    released,
+                )? {
                     Push::Done => {}
                     Push::Held { head, paths } => {
                         return self.held(task, session.id, &head, &paths);

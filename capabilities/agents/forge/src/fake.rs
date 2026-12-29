@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     Answer, Error, Forge, Issue, IssueId, IssueState, Label, PrState, PullRequest, Push, Question,
+    Source,
 };
 
 #[derive(Debug, Default)]
@@ -135,10 +136,19 @@ impl Forge for FakeForge {
         Ok(())
     }
 
+    fn source(&mut self, _id: &IssueId) -> Result<Source, Error> {
+        self.working()?;
+        Ok(Source {
+            bundle: "/fake/source.bundle".into(),
+            base: "0123abc".into(),
+        })
+    }
+
     fn push_bundle(
         &mut self,
         _id: &IssueId,
         branch: &str,
+        _base: &str,
         bundle: &str,
         released: Option<&str>,
     ) -> Result<Push, Error> {

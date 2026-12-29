@@ -1,0 +1,427 @@
+//! The adapter against a stand-in VM: a folder of this machine. `git`, `cat` and the other file commands really run, on paths
+//! below that folder; `systemd-run`, `systemctl` and `claude` are played by the test.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::*;
+
+#[derive(Default)]
+struct State {
+    /// name -> running
+    vms: BTreeMap<String, bool>,
+    /// The `systemd-run` commands.
+    launches: Vec<Vec<String>>,
+    active: bool,
+    signed_in: bool,
+}
+
+#[derive(Clone)]
+struct Fake {
+    root: PathBuf,
+    state: Arc<Mutex<State>>,
+}
+
+impl Fake {
+    fn inside(&self, path: &str) -> String {
+        let mut path = path.to_string();
+        for top in ["/srv/task", "/var/lib/agent", "/etc/claude-code"] {
+            path = path.replace(top, &format!("{}{top}", self.root.display()));
+        }
+        path
+    }
+
+    fn command(&self, command: &[&str]) -> Output {
+        let done = |code, out: &str| Output {
+            code,
+            out: out.as_bytes().to_vec(),
+        };
+        let mut state = self.state.lock().expect("lock");
+        match command {
+            ["true"] | ["chown", ..] => done(0, ""),
+            ["systemctl", ..] if state.active => done(0, "active\n"),
+            ["systemctl", ..] => done(3, "inactive\n"),
+            ["systemd-run", ..] => {
+                state
+                    .launches
+                    .push(command.iter().map(|s| (*s).to_string()).collect());
+                state.active = true;
+                done(0, "")
+            }
+            ["env", _, "claude", "auth", "status"] => done(i32::from(!state.signed_in), ""),
+            [program, args @ ..] => {
+                let out = Command::new(program)
+                    .args(args.iter().map(|a| self.inside(a)))
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .output()
+                    .expect("runs");
+                Output {
+                    code: out.status.code().unwrap_or(-1),
+                    out: out.stdout,
+                }
+            }
+            [] => done(1, ""),
+        }
+    }
+}
+
+impl Host for Fake {
+    fn incus(&mut self, args: &[&str], max: u64) -> Result<Output, Error> {
+        let ok = |out: String| Output {
+            code: 0,
+            out: out.into_bytes(),
+        };
+        let mut out = match args {
+            ["list", _, _, _, columns] => {
+                let state = self.state.lock().expect("lock");
+                ok(state
+                    .vms
+                    .iter()
+                    .map(|(n, on)| match *columns {
+                        "n" => format!("{n}\n"),
+                        _ => format!("{n},{}\n", if *on { "RUNNING" } else { "STOPPED" }),
+                    })
+                    .collect())
+            }
+            ["init", _, vm, ..] => {
+                self.state
+                    .lock()
+                    .expect("lock")
+                    .vms
+                    .insert((*vm).into(), false);
+                ok(String::new())
+            }
+            ["start", vm] | ["stop", vm] => {
+                let mut state = self.state.lock().expect("lock");
+                state.vms.insert((*vm).into(), args[0] == "start");
+                if args[0] == "stop" {
+                    state.active = false;
+                }
+                ok(String::new())
+            }
+            ["delete", _, vm] => {
+                self.state.lock().expect("lock").vms.remove(*vm);
+                ok(String::new())
+            }
+            ["file", "push", .., from, to] => {
+                let path = to.find('/').map(|at| &to[at..]).expect("a path");
+                let to = PathBuf::from(self.inside(path));
+                std::fs::create_dir_all(to.parent().expect("parent")).expect("folder");
+                std::fs::copy(from, to).expect("copy");
+                ok(String::new())
+            }
+            ["exec", ..] => {
+                let at = args.iter().position(|a| *a == "--").expect("a command");
+                self.command(&args[at + 1..])
+            }
+            _ => panic!("unknown: {args:?}"),
+        };
+        out.out.truncate(usize::try_from(max).expect("fits"));
+        Ok(out)
+    }
+
+    fn incus_to_file(&mut self, args: &[&str], file: &Path, max: u64) -> Result<bool, Error> {
+        let out = self.incus(args, u64::from(u32::MAX))?;
+        let whole = out.out.len() as u64 <= max;
+        std::fs::write(file, &out.out).expect("write");
+        Ok(whole)
+    }
+}
+
+struct World {
+    runtime: VmRuntime<Fake>,
+    fake: Fake,
+    dir: PathBuf,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn git(folder: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.org", "-C"])
+        .arg(folder)
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+const SESSION: &str = "0b8e5c2a-0000-4000-8000-000000000001";
+
+impl World {
+    fn new() -> (Self, Start) {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "agents-vm-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let origin = dir.join("origin");
+        std::fs::create_dir_all(&origin).expect("folder");
+        git(&origin, &["init", "--quiet", "-b", "develop"]);
+        std::fs::write(origin.join("a"), "1").expect("write");
+        git(&origin, &["add", "a"]);
+        git(&origin, &["commit", "--quiet", "-m", "first"]);
+        let source = dir.join("source.bundle");
+        git(
+            &origin,
+            &[
+                "bundle",
+                "create",
+                "--quiet",
+                source.to_str().expect("path"),
+                "HEAD",
+                "develop",
+            ],
+        );
+        let fake = Fake {
+            root: dir.join("vm"),
+            state: Arc::default(),
+        };
+        fake.state.lock().expect("lock").signed_in = true;
+        let config = Config {
+            image: "agents".into(),
+            profile: "agents".into(),
+            signin_vm: "agent-signin".into(),
+            cpus: 4,
+            memory: "8GiB".into(),
+            disk: "80GiB".into(),
+            uid: 1000,
+            gid: 100,
+            home: "/home/agent".into(),
+            claude_config_dir: "/var/lib/claude".into(),
+            model: Some("sonnet".into()),
+            effort: None,
+            proxy: Some("http://10.0.0.1:3128".into()),
+            allow: vec!["Bash(cargo *)".into()],
+            state_dir: dir.join("state"),
+            max_bundle: 1 << 20,
+            boot_wait: Duration::ZERO,
+        };
+        let start = Start {
+            session_id: SESSION.into(),
+            vm: "agent-t1".into(),
+            prompt: "Do the issue. --dangerously".into(),
+            source: source.to_string_lossy().into_owned(),
+            base: git(&origin, &["rev-parse", "HEAD"]),
+            branch: "agent/5-do-it".into(),
+        };
+        let runtime = VmRuntime::new(config, fake.clone()).expect("runtime");
+        (Self { runtime, fake, dir }, start)
+    }
+
+    fn vm(&self, path: &str) -> PathBuf {
+        PathBuf::from(self.fake.inside(path))
+    }
+
+    /// The process ends, with this as its last line.
+    fn turn_ends(&self, last: &str) {
+        self.fake.state.lock().expect("lock").active = false;
+        let path = self.vm(EVENTS);
+        let mut data = std::fs::read_to_string(&path).unwrap_or_default();
+        data.push_str(last);
+        data.push('\n');
+        std::fs::write(path, data).expect("events");
+    }
+
+    fn commit(&self) {
+        let repo = self.vm(REPO);
+        std::fs::write(repo.join("b"), "2").expect("write");
+        git(&repo, &["add", "b"]);
+        git(&repo, &["commit", "--quiet", "-m", "feat: b"]);
+    }
+
+    fn launches(&self) -> Vec<Vec<String>> {
+        self.fake.state.lock().expect("lock").launches.clone()
+    }
+}
+
+const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false}"#;
+
+#[test]
+fn a_start_prepares_the_branch_and_launches_once_without_issue_text_in_the_command() {
+    let (mut w, start) = World::new();
+    assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Missing);
+    w.runtime.start(&start).expect("start");
+    w.runtime.start(&start).expect("again");
+    assert_eq!(w.launches().len(), 1);
+    let command = w.launches()[0].join(" ");
+    assert!(command.contains("-p --session-id 0b8e5c2a") && command.contains("--model sonnet"));
+    assert!(!command.contains("Do the issue"));
+    assert_eq!(
+        git(&w.vm(REPO), &["branch", "--show-current"]),
+        "agent/5-do-it"
+    );
+    let prompt = std::fs::read_to_string(w.vm(PROMPT)).expect("prompt");
+    assert!(prompt.starts_with("Do the issue") && prompt.contains("question.json"));
+    let settings =
+        std::fs::read_to_string(w.vm("/etc/claude-code/managed-settings.json")).expect("settings");
+    assert!(settings.contains("\"defaultMode\":\"dontAsk\"") && settings.contains("Bash(cargo *)"));
+    assert!(settings.contains("Edit(//") && settings.contains("CLAUDE.md"));
+    assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Running);
+}
+
+#[test]
+fn finished_work_comes_back_as_a_bundle_of_the_task_branch() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    w.commit();
+    std::fs::write(
+        w.vm(OUT).join("pr.json"),
+        r#"{"title":"feat: b","body":"adds b"}"#,
+    )
+    .expect("write");
+    w.turn_ends(DONE);
+    let Status::Finished {
+        bundle,
+        title,
+        body,
+    } = w.runtime.status(SESSION).expect("status")
+    else {
+        panic!("finished expected");
+    };
+    assert_eq!((title.as_str(), body.as_str()), ("feat: b", "adds b"));
+    let heads = git(&w.dir.join("origin"), &["bundle", "list-heads", &bundle]);
+    assert!(heads.ends_with("refs/heads/agent/5-do-it"), "{heads}");
+}
+
+#[test]
+fn a_question_is_read_and_its_answer_is_delivered_once() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    std::fs::write(
+        w.vm(OUT).join("question.json"),
+        r#"{"text":"Which?","options":["a","b"]}"#,
+    )
+    .expect("write");
+    w.turn_ends(DONE);
+    assert_eq!(
+        w.runtime.status(SESSION).expect("status"),
+        Status::Asked {
+            text: "Which?".into(),
+            options: vec!["a".into(), "b".into()]
+        }
+    );
+    w.runtime.stop(SESSION).expect("stop");
+    assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Stopped);
+    let answer = Message {
+        id: "q-1-1".into(),
+        text: "take a".into(),
+    };
+    w.runtime.resume(SESSION, Some(&answer)).expect("resume");
+    w.runtime.resume(SESSION, Some(&answer)).expect("again");
+    assert_eq!(w.launches().len(), 2);
+    assert!(w.launches()[1].join(" ").contains("-p --resume 0b8e5c2a"));
+    assert!(
+        std::fs::read_to_string(w.vm(PROMPT))
+            .expect("prompt")
+            .starts_with("take a")
+    );
+    assert!(!w.vm(OUT).join("question.json").exists());
+}
+
+#[test]
+fn an_old_result_does_not_end_the_next_turn() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    w.commit();
+    w.turn_ends(DONE);
+    assert!(matches!(
+        w.runtime.status(SESSION).expect("status"),
+        Status::Finished { .. }
+    ));
+    w.runtime.resume(SESSION, None).expect("resume");
+    w.fake.state.lock().expect("lock").active = false;
+    assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Stopped);
+}
+
+#[test]
+fn a_limit_is_reported_and_a_session_that_keeps_failing_is_given_up() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    w.turn_ends(r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429}"#);
+    assert_eq!(
+        w.runtime.status(SESSION),
+        Err(Error::Limit { reset_at: None })
+    );
+    for _ in 0..2 {
+        w.runtime.resume(SESSION, None).expect("resume");
+        w.turn_ends(r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#);
+        assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Stopped);
+        assert_eq!(
+            w.runtime.status(SESSION).expect("counted once"),
+            Status::Stopped
+        );
+    }
+    assert!(matches!(
+        w.runtime.resume(SESSION, None),
+        Err(Error::Crashed(_))
+    ));
+}
+
+#[test]
+fn events_are_read_from_an_offset_in_whole_lines() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Edit","input":{}}]}}"#;
+    std::fs::write(w.vm(EVENTS), format!("{line}\n{{\"type\":")).expect("events");
+    let read = w.runtime.events(SESSION, 0).expect("events");
+    assert_eq!(read.events.len(), 1);
+    assert_eq!(read.offset, line.len() as u64 + 1);
+    assert!(
+        w.runtime
+            .events(SESSION, read.offset)
+            .expect("events")
+            .events
+            .is_empty()
+    );
+}
+
+#[test]
+fn the_fingerprint_changes_with_a_file_and_only_task_vms_are_deleted() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    let before = w.runtime.fingerprint(SESSION).expect("print");
+    assert_eq!(w.runtime.fingerprint(SESSION).expect("print"), before);
+    std::fs::write(w.vm(REPO).join("a"), "changed").expect("write");
+    assert_ne!(w.runtime.fingerprint(SESSION).expect("print"), before);
+    w.fake
+        .state
+        .lock()
+        .expect("lock")
+        .vms
+        .insert("important".into(), true);
+    assert_eq!(w.runtime.vms().expect("vms"), vec!["agent-t1"]);
+    assert!(w.runtime.delete_vm("important").is_err());
+    w.runtime.delete_vm("agent-t1").expect("deleted");
+    assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Missing);
+}
+
+#[test]
+fn ready_needs_the_sign_in_vm_and_a_login() {
+    let (mut w, _start) = World::new();
+    assert_eq!(w.runtime.ready(), Err(Error::Auth));
+    w.fake
+        .state
+        .lock()
+        .expect("lock")
+        .vms
+        .insert("agent-signin".into(), false);
+    assert_eq!(w.runtime.ready(), Ok(()));
+    w.fake.state.lock().expect("lock").signed_in = false;
+    assert_eq!(w.runtime.ready(), Err(Error::Auth));
+}
