@@ -10,9 +10,40 @@ requires_core = ">=11"   # 11 = what the program and manifest use (0.14.x); the 
 audience = "generic"
 protocol = [1]
 # web.read = the status block of the page; net:internet = the command `github` (declared and shown only, `net` is not enforced)
-permissions = ["web.read", "net:internet"]
+permissions = ["web.read", "net:internet", "events.emit:pkg.agents.*"]
 module = "module.nix"
 requires_nix_api = 1
+
+[[events]]
+kind = "question-asked"
+level = "info"
+label = "An agent asks"
+meaning = "a task waits for an answer on its issue (subject: the task)"
+retention = "audit"
+
+[[events]]
+kind = "pr-opened"
+level = "info"
+label = "An agent opened a pull request"
+meaning = "a pull request waits for a person (subject: the task)"
+retention = "audit"
+
+[[events]]
+kind = "waiting-limit"
+level = "info"
+label = "Agents wait for the usage limit"
+meaning = "the tasks go on after the reset (subject: the task)"
+retention = "audit"
+
+[[events]]
+kind = "task-failed"
+level = "warn"
+label = "An agent's task failed"
+meaning = "a person has to look; retry takes it up again (subject: the task)"
+retention = "audit"
+
+# The private key of the GitHub App is not declared yet: a [[secret]] needs core API 12, and the core pinned in .github/workflows/index.yml is at 11.
+# Until then `tick` answers `no-key` (hobnix/core#1378).
 
 # The program (src/, built by scripts/rust-build.sh). Not built on develop: no sha256 and no file here; the release preparation builds it and
 # commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).

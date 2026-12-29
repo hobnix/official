@@ -13,9 +13,15 @@ path = "src/main.rs"
 # The SDK of a core release, by tag (ADR 0031). Raise both tags together with Cargo.lock.
 hobnix-pkg = { git = "https://github.com/hobnix/core", tag = "v0.15.0-beta.2" }
 hobnix-pkg-command = { git = "https://github.com/hobnix/core", tag = "v0.15.0-beta.2", features = ["macros"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # the store and the states of a task; bundles SQLite
 agents-orchestration = { path = "orchestration" }
+# what the tick is made of (hobnix/core#1543, #1376)
+agents-forge = { path = "forge" }
+agents-github = { path = "github" }
+agents-runtime = { path = "runtime" }
+agents-vm = { path = "vm" }
 # the forward proxy the task VMs go out through (ADR 0055 V7), run by this program in the proxy instance
 agents-proxy = { path = "proxy" }
 # HTTPS to GitHub: the SDK's own client speaks plain http only. rustls (with aws-lc-rs, which is C) and the CA list built into the program: no
