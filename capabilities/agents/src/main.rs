@@ -1,7 +1,9 @@
-//! `hs ext agents`: what the agents do and what a person asks of them (hobnix/core#1378). The tick is not wired yet, so no task runs.
+//! `hs ext agents`: what the agents do, what a person asks of them and the tick (hobnix/core#1378). No timer runs the tick yet.
 //! The commands and the rows of commands.tsv come from the attributes below; `--commands-tsv` prints the rows.
 
 mod github;
+mod run;
+mod settings;
 mod tasks;
 
 use std::io::Write as _;
@@ -27,8 +29,81 @@ struct RenameArgs {
     name: String,
 }
 
+#[derive(Args)]
+struct SetArgs {
+    /// app-id, installation-id, owners, repositories, base-branch, uplink, pool, slots, model or effort
+    key: String,
+    /// the value; lists are separated by commas
+    value: String,
+}
+
+fn settings() -> Result<settings::Settings, Failure> {
+    settings::Settings::load(&run::settings_path()).map_err(Failure::failed)
+}
+
+#[command(
+    name = "settings",
+    reads,
+    help = "show the settings of the agents",
+    help_de = "zeigt die Einstellungen der Agenten",
+    sys = "the settings, as key and value"
+)]
+fn show_settings(_ctx: &dyn Ctx) -> Result<Success, Failure> {
+    Ok(Success::data(settings()?.shown()))
+}
+
+#[command(
+    name = "set",
+    changes,
+    help = "set one setting of the agents",
+    help_de = "setzt eine Einstellung der Agenten"
+)]
+fn set_setting(_ctx: &dyn Ctx, args: SetArgs) -> Result<Success, Failure> {
+    let mut settings = settings()?;
+    settings
+        .set(&args.key, &args.value)
+        .map_err(Failure::bad_request)?;
+    settings
+        .save(&run::settings_path())
+        .map_err(Failure::failed)?;
+    Ok(Success::data(json!({"set": args.key})))
+}
+
+#[command(
+    name = "setup",
+    changes,
+    timeout = 900,
+    help = "make the closed network of the task VMs and its proxy",
+    help_de = "legt das abgeschottete Netz der Aufgaben-VMs und seinen Proxy an"
+)]
+fn setup(_ctx: &dyn Ctx) -> Result<Success, Failure> {
+    run::setup(&settings()?).map_err(Failure::failed)?;
+    Ok(Success::data(json!({"network": "ready"})))
+}
+
+#[command(
+    name = "tick",
+    changes,
+    timeout = 3600,
+    help = "look at every task once and take the next step",
+    help_de = "sieht jede Aufgabe einmal an und macht den nächsten Schritt"
+)]
+fn run_tick(ctx: &dyn Ctx) -> Result<Success, Failure> {
+    run::run_tick(ctx, &settings()?, now()?)
+        .map(Success::data)
+        .map_err(Failure::failed)
+}
+
 fn store() -> Result<Option<Store>, Failure> {
     tasks::open(Path::new(tasks::STORE)).map_err(Failure::failed)
+}
+
+fn now() -> Result<i64, Failure> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .ok_or_else(|| Failure::failed("the clock is before 1970".to_string()))
 }
 
 fn read(data: Result<Value, String>) -> Result<Success, Failure> {
@@ -69,9 +144,7 @@ fn worker_list(_ctx: &dyn Ctx) -> Result<Success, Failure> {
 }
 
 fn ask(task: u32, wanted: Wanted) -> Result<Success, Failure> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    let now = now()?;
     tasks::request(store()?.as_ref(), task, wanted, now).map_err(Failure::failed)?;
     Ok(Success::text(
         "Noted. The agents act on it at their next look.",
@@ -173,6 +246,10 @@ fn table() -> Commands {
         cancel,
         retry,
         rename,
+        show_settings,
+        set_setting,
+        setup,
+        run_tick,
         github_check
     )
 }

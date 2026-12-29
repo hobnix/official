@@ -9,4 +9,9 @@ user	ext agents resume	@/bin/agents	-	continue a paused task	setzt eine angehalt
 user	ext agents cancel	@/bin/agents	-	cancel a task	bricht eine Aufgabe ab	changes,proto
 user	ext agents retry	@/bin/agents	-	try a failed task again	versucht eine gescheiterte Aufgabe erneut	changes,proto
 user	ext agents rename	@/bin/agents	-	give a worker another name	gibt einem Arbeiter einen anderen Namen	changes,proto
+user	ext agents settings	@/bin/agents	-	show the settings of the agents	zeigt die Einstellungen der Agenten	reads,proto
+sys	sys ext agents settings	@/bin/agents	-	the settings, as key and value	-	reads,proto
+user	ext agents set	@/bin/agents	-	set one setting of the agents	setzt eine Einstellung der Agenten	changes,proto
+user	ext agents setup	@/bin/agents	-	make the closed network of the task VMs and its proxy	legt das abgeschottete Netz der Aufgaben-VMs und seinen Proxy an	changes,timeout:900,proto
+user	ext agents tick	@/bin/agents	-	look at every task once and take the next step	sieht jede Aufgabe einmal an und macht den nächsten Schritt	changes,timeout:3600,proto
 user	ext agents github	@/bin/agents	-	check that GitHub answers over HTTPS	prüft, ob GitHub über HTTPS antwortet	reads,timeout:30,proto
