@@ -4,10 +4,11 @@
 //! program never reads the Claude login: it asks `claude auth status` in the sign-in VM. No value from the VM or from an issue
 //! goes into a command line; the prompt is a file.
 //!
-//! The image, the network and the proxy of ADR 0055 are not here: the adapter expects an image with `claude` and `git`, and a
-//! profile that holds the network card, the disk pool and the Claude config volume.
+//! The image is not here: the adapter expects one with `claude` and `git`. The network and the profile are made by `setup`
+//! and checked by `verify` before every look at the sign-in (V6, V7).
 
 mod host;
+mod network;
 mod record;
 mod settings;
 mod stream;
@@ -19,6 +20,7 @@ use agents_runtime::{Error, Events, Message, Runtime, Start, Status};
 use serde_json::Value;
 
 pub use crate::host::{Host, Incus, Output};
+pub use crate::network::{Network, proxy_url};
 use crate::record::{Record, plain};
 use crate::stream::End;
 
@@ -55,8 +57,6 @@ pub struct Config {
     pub claude_config_dir: String,
     pub model: Option<String>,
     pub effort: Option<String>,
-    /// The forward proxy (ADR 0055 V7).
-    pub proxy: Option<String>,
     /// Test runner and build tools the session may call, as permission rules.
     pub allow: Vec<String>,
     pub state_dir: PathBuf,
@@ -297,9 +297,8 @@ impl<H: Host> VmRuntime<H> {
         ]
         .map(str::to_string)
         .to_vec();
-        if let Some(proxy) = &c.proxy {
-            command.push(format!("--setenv=HTTPS_PROXY={proxy}"));
-            command.push(format!("--setenv=HTTP_PROXY={proxy}"));
+        for name in ["HTTPS_PROXY", "HTTP_PROXY"] {
+            command.push(format!("--setenv={name}={}", proxy_url()));
         }
         let flag = if resume { "--resume" } else { "--session-id" };
         command.extend(
@@ -424,6 +423,8 @@ fn instructions(branch: &str) -> String {
 
 impl<H: Host> Runtime for VmRuntime<H> {
     fn ready(&mut self) -> Result<(), Error> {
+        // before anything boots: no VM of the agents runs on a network that is not closed
+        self.verify()?;
         let vm = self.config.signin_vm.clone();
         if self.state(&vm)? == Vm::Missing {
             return Err(Error::Auth);
