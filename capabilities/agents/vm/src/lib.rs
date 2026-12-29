@@ -408,6 +408,17 @@ impl<H: Host> VmRuntime<H> {
     fn record(&self, session: &str) -> Result<Option<Record>, Error> {
         Record::load(&self.config.state_dir, session)
     }
+
+    /// Only the exit status is read: 0 signed in, 1 not.
+    fn signed_in(&mut self, vm: &str) -> Result<(), Error> {
+        let dir = format!("CLAUDE_CONFIG_DIR={}", self.config.claude_config_dir);
+        let command = ["env", &dir, "claude", "auth", "status"];
+        match self.exec(vm, false, &command, MAX_FILE)?.code {
+            0 => Ok(()),
+            1 => Err(Error::Auth),
+            code => Err(Error::Other(format!("claude auth status: exit {code}"))),
+        }
+    }
 }
 
 /// What every prompt ends with: where the session writes, so that the server finds it (R13, R14).
@@ -426,25 +437,17 @@ impl<H: Host> Runtime for VmRuntime<H> {
         // before anything boots: no VM of the agents runs on a network that is not closed
         self.verify()?;
         let vm = self.config.signin_vm.clone();
-        if self.state(&vm)? == Vm::Missing {
+        let before = self.state(&vm)?;
+        if before == Vm::Missing {
             return Err(Error::Auth);
         }
-        self.boot(&vm)?;
-        let dir = format!("CLAUDE_CONFIG_DIR={}", self.config.claude_config_dir);
-        // only the exit status is read: 0 signed in, 1 not
-        match self
-            .exec(
-                &vm,
-                false,
-                &["env", &dir, "claude", "auth", "status"],
-                MAX_FILE,
-            )?
-            .code
-        {
-            0 => Ok(()),
-            1 => Err(Error::Auth),
-            code => Err(Error::Other(format!("claude auth status: exit {code}"))),
+        let checked = self.boot(&vm).and_then(|()| self.signed_in(&vm));
+        // it takes memory only for the check; one that already ran is left alone: a person may be signing in there
+        if before == Vm::Stopped {
+            let stopped = self.stop_vm(&vm);
+            return checked.and(stopped);
         }
+        checked
     }
 
     fn start(&mut self, start: &Start) -> Result<(), Error> {
