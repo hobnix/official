@@ -8,7 +8,9 @@ mod state;
 mod store;
 mod text;
 mod tick;
+mod workers;
 
 pub use state::TaskState;
 pub use store::{Error, NeedsPerson, Notice, Overview, Store, Task, TaskView, Wanted};
 pub use tick::{Settings, TickReport, tick};
+pub use workers::Worker;

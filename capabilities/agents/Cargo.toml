@@ -14,12 +14,14 @@ path = "src/main.rs"
 hobnix-pkg = { git = "https://github.com/hobnix/core", tag = "v0.15.0-beta.2" }
 hobnix-pkg-command = { git = "https://github.com/hobnix/core", tag = "v0.15.0-beta.2", features = ["macros"] }
 serde_json = "1"
+# the store and the states of a task; bundles SQLite
+agents-orchestration = { path = "orchestration" }
 # HTTPS to GitHub: the SDK's own client speaks plain http only. rustls (with aws-lc-rs, which is C) and the CA list built into the program: no
 # OpenSSL, nothing of the server.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 # The orchestrator (hobnix/core#1375, ADR 0052): a library without SDK types, with the two boundaries of A12 and A13 as crates of their own (A16).
-# The program does not use it yet: it gets the tick with the adapters (#1376, #1543).
+# The program reads its store; the tick is not wired yet (#1378).
 # Own workspace root: the crate is built by itself, never as part of another folder's workspace. `default-members`: `cargo test` here (CI and
 # scripts/rust-build.sh) runs the tests of every member.
 [workspace]
