@@ -7,6 +7,8 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use serde_json::{Value, json};
+
 use super::*;
 
 #[derive(Default)]
@@ -17,6 +19,8 @@ struct State {
     launches: Vec<Vec<String>>,
     active: bool,
     signed_in: bool,
+    /// What `incus query` answers, kept up to date by the commands that change it.
+    api: BTreeMap<String, Value>,
 }
 
 #[derive(Clone)]
@@ -68,6 +72,16 @@ impl Fake {
     }
 }
 
+impl Fake {
+    fn put(&self, path: &str, value: Value) {
+        self.state
+            .lock()
+            .expect("lock")
+            .api
+            .insert(path.into(), value);
+    }
+}
+
 impl Host for Fake {
     fn incus(&mut self, args: &[&str], max: u64) -> Result<Output, Error> {
         let ok = |out: String| Output {
@@ -75,6 +89,84 @@ impl Host for Fake {
             out: out.into_bytes(),
         };
         let mut out = match args {
+            ["query", path] => match self.state.lock().expect("lock").api.get(*path) {
+                Some(v) => ok(v.to_string()),
+                None => Output {
+                    code: 1,
+                    out: Vec::new(),
+                },
+            },
+            ["query", "-X", "PATCH", "-d", body, path] => {
+                let body: Value = serde_json::from_str(body).expect("json");
+                self.state
+                    .lock()
+                    .expect("lock")
+                    .api
+                    .insert((*path).into(), body);
+                ok(String::new())
+            }
+            ["network", "create", name, ..] => {
+                self.put(&format!("/1.0/networks/{name}"), json!({"config": {}}));
+                ok(String::new())
+            }
+            ["network", "set", name, pair] => {
+                let (key, value) = pair.split_once('=').expect("pair");
+                let mut state = self.state.lock().expect("lock");
+                state
+                    .api
+                    .get_mut(&format!("/1.0/networks/{name}"))
+                    .expect("made")["config"][key] = value.into();
+                ok(String::new())
+            }
+            ["network", "acl", "create", name] => {
+                self.put(&format!("/1.0/network-acls/{name}"), json!({}));
+                ok(String::new())
+            }
+            ["storage", "volume", "create", pool, name, ..] => {
+                self.put(
+                    &format!("/1.0/storage-pools/{pool}/volumes/custom/{name}"),
+                    json!({}),
+                );
+                ok(String::new())
+            }
+            ["profile", "create", name] => {
+                self.put(
+                    &format!("/1.0/profiles/{name}"),
+                    json!({"config": {}, "devices": {}}),
+                );
+                ok(String::new())
+            }
+            [
+                "profile",
+                "device",
+                "add",
+                profile,
+                name,
+                kind,
+                settings @ ..,
+            ] => {
+                let mut device = json!({"type": kind});
+                for pair in settings {
+                    let (key, value) = pair.split_once('=').expect("pair");
+                    device[key] = value.into();
+                }
+                let mut state = self.state.lock().expect("lock");
+                state
+                    .api
+                    .get_mut(&format!("/1.0/profiles/{profile}"))
+                    .expect("made")["devices"][*name] = device;
+                ok(String::new())
+            }
+            ["profile", "device", "remove", profile, name] => {
+                let mut state = self.state.lock().expect("lock");
+                let devices = &mut state
+                    .api
+                    .get_mut(&format!("/1.0/profiles/{profile}"))
+                    .expect("made")["devices"];
+                devices.as_object_mut().expect("object").remove(*name);
+                ok(String::new())
+            }
+            ["config", ..] => ok(String::new()),
             ["list", _, _, _, columns] => {
                 let state = self.state.lock().expect("lock");
                 ok(state
@@ -206,7 +298,6 @@ impl World {
             claude_config_dir: "/var/lib/claude".into(),
             model: Some("sonnet".into()),
             effort: None,
-            proxy: Some("http://10.0.0.1:3128".into()),
             allow: vec!["Bash(cargo *)".into()],
             state_dir: dir.join("state"),
             max_bundle: 1 << 20,
@@ -411,9 +502,29 @@ fn the_fingerprint_changes_with_a_file_and_only_task_vms_are_deleted() {
     assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Missing);
 }
 
+fn network(w: &World) -> Network {
+    let program = w.dir.join("agents");
+    std::fs::write(&program, "program").expect("write");
+    Network {
+        uplink: "br-home".into(),
+        pool: "apps".into(),
+        proxy_image: "proxy".into(),
+        program: program.to_string_lossy().into_owned(),
+        hosts: vec!["github.com".into()],
+    }
+}
+
 #[test]
-fn ready_needs_the_sign_in_vm_and_a_login() {
+fn ready_needs_a_closed_network_the_sign_in_vm_and_a_login() {
     let (mut w, _start) = World::new();
+    assert!(
+        matches!(w.runtime.ready(), Err(Error::Other(_))),
+        "no network"
+    );
+    let network = network(&w);
+    w.runtime.setup(&network).expect("setup");
+    w.runtime.setup(&network).expect("again");
+    w.runtime.verify().expect("as made");
     assert_eq!(w.runtime.ready(), Err(Error::Auth));
     w.fake
         .state
@@ -424,4 +535,47 @@ fn ready_needs_the_sign_in_vm_and_a_login() {
     assert_eq!(w.runtime.ready(), Ok(()));
     w.fake.state.lock().expect("lock").signed_in = false;
     assert_eq!(w.runtime.ready(), Err(Error::Auth));
+}
+
+type Change = fn(&mut Value);
+
+#[test]
+fn any_change_of_the_network_stops_the_agents() {
+    let changes: [(&str, Change); 6] = [
+        ("/1.0/networks/agentsbr0", |v| {
+            v["config"]["ipv4.nat"] = "true".into()
+        }),
+        ("/1.0/networks/agentsbr0", |v| {
+            v["config"]["raw.dnsmasq"] = Value::Null
+        }),
+        ("/1.0/network-acls/agents-vms", |v| {
+            let extra = json!({"action": "allow", "destination": "192.168.0.0/16"});
+            v["egress"].as_array_mut().expect("rules").push(extra);
+        }),
+        ("/1.0/profiles/agents", |v| {
+            v["devices"]["eth0"]["security.port_isolation"] = "false".into()
+        }),
+        (
+            "/1.0/profiles/agents",
+            |v| v["devices"]["media"] = json!({"type": "disk", "source": "/bulk", "path": "/mnt"}),
+        ),
+        ("/1.0/profiles/agents", |v| {
+            v["config"]["security.nesting"] = "true".into()
+        }),
+    ];
+    for (path, change) in changes {
+        let (mut w, _start) = World::new();
+        let network = network(&w);
+        w.runtime.setup(&network).expect("setup");
+        change(
+            w.fake
+                .state
+                .lock()
+                .expect("lock")
+                .api
+                .get_mut(path)
+                .expect("made"),
+        );
+        assert!(matches!(w.runtime.ready(), Err(Error::Other(_))), "{path}");
+    }
 }
