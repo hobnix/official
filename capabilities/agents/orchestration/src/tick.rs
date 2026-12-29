@@ -124,6 +124,7 @@ pub fn tick(
         sign_in_needed: false,
         report: TickReport::default(),
     };
+    tick.store.ensure_workers(settings.max_active)?;
     tick.run()?;
     tick.store.set_as_of(now)?;
     Ok(tick.report)

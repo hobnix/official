@@ -1,3 +1,12 @@
 user	ext agents status	@/bin/agents	-	show what the agents are doing	zeigt, was die Agenten tun	reads,proto
 sys	sys ext agents status	@/bin/agents	-	the state of the agents, as key and value	-	reads,proto
+user	ext agents tasks	@/bin/agents	-	list the tasks of the agents	listet die Aufgaben der Agenten	reads,proto
+sys	sys ext agents tasks	@/bin/agents	-	one row per task that is not over	-	reads,proto
+user	ext agents workers	@/bin/agents	-	list the workers and what they do	listet die Arbeiter und was sie tun	reads,proto
+sys	sys ext agents workers	@/bin/agents	-	one row per worker	-	reads,proto
+user	ext agents pause	@/bin/agents	-	pause a task	hält eine Aufgabe an	changes,proto
+user	ext agents resume	@/bin/agents	-	continue a paused task	setzt eine angehaltene Aufgabe fort	changes,proto
+user	ext agents cancel	@/bin/agents	-	cancel a task	bricht eine Aufgabe ab	changes,proto
+user	ext agents retry	@/bin/agents	-	try a failed task again	versucht eine gescheiterte Aufgabe erneut	changes,proto
+user	ext agents rename	@/bin/agents	-	give a worker another name	gibt einem Arbeiter einen anderen Namen	changes,proto
 user	ext agents github	@/bin/agents	-	check that GitHub answers over HTTPS	prüft, ob GitHub über HTTPS antwortet	reads,timeout:30,proto

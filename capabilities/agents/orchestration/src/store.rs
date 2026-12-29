@@ -19,6 +19,9 @@ pub(crate) const MAX_BODY: usize = 65_536;
 pub(crate) const MAX_TITLE: usize = 512;
 
 const TABLES: &str = "
+CREATE TABLE worker (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, look INTEGER NOT NULL
+);
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE task (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -26,7 +29,7 @@ CREATE TABLE task (
   state TEXT NOT NULL, state_since INTEGER NOT NULL,
   priority INTEGER NOT NULL, vacation INTEGER NOT NULL, dependencies TEXT NOT NULL, scope TEXT NOT NULL,
   title TEXT NOT NULL, body TEXT NOT NULL, text_hash TEXT NOT NULL,
-  base_commit TEXT, branch TEXT NOT NULL DEFAULT '', pr INTEGER,
+  base_commit TEXT, worker INTEGER, branch TEXT NOT NULL DEFAULT '', pr INTEGER,
   attempts INTEGER NOT NULL DEFAULT 0, fix_rounds INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER,
   active_seconds INTEGER NOT NULL DEFAULT 0, seen_at INTEGER,
@@ -483,6 +486,7 @@ impl Store {
         }
         event(&tx, Some(task), now, "state", "claimed")?;
         tx.commit()?;
+        self.seat(task)?;
         Ok(true)
     }
 
@@ -530,6 +534,12 @@ impl Store {
             notice(&tx, Some(task), now, "task-failed")?;
         }
         tx.commit()?;
+        if matches!(
+            to,
+            TaskState::Claimed | TaskState::Preparing | TaskState::Running
+        ) {
+            self.seat(task)?;
+        }
         Ok(())
     }
 

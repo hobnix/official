@@ -1,16 +1,38 @@
-//! `hs ext agents`: the packaging trial of the capability agents (hobnix/core#1374). Nothing is run for an issue yet.
+//! `hs ext agents`: what the agents do and what a person asks of them (hobnix/core#1378). The tick is not wired yet, so no task runs.
 //! The commands and the rows of commands.tsv come from the attributes below; `--commands-tsv` prints the rows.
 
 mod github;
+mod tasks;
 
 use std::io::Write as _;
+use std::path::Path;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use hobnix_pkg_command::{Commands, Ctx, Failure, Success, command, commands};
+use agents_orchestration::{Store, Wanted};
+use hobnix_pkg_command::{Args, Commands, Ctx, Failure, Success, command, commands};
 use serde_json::{Value, json};
 
-fn status_data() -> Value {
-    json!({ "state": "trial", "tasks": 0, "version": env!("CARGO_PKG_VERSION") })
+#[derive(Args)]
+struct TaskArgs {
+    /// the number of the task, as `tasks` shows it
+    task: u32,
+}
+
+#[derive(Args)]
+struct RenameArgs {
+    /// the number of the worker, as `workers` shows it
+    worker: u32,
+    /// the new name: letters, spaces and hyphens
+    name: String,
+}
+
+fn store() -> Result<Option<Store>, Failure> {
+    tasks::open(Path::new(tasks::STORE)).map_err(Failure::failed)
+}
+
+fn read(data: Result<Value, String>) -> Result<Success, Failure> {
+    data.map(Success::data).map_err(Failure::failed)
 }
 
 #[command(
@@ -21,7 +43,101 @@ fn status_data() -> Value {
     sys = "the state of the agents, as key and value"
 )]
 fn status(_ctx: &dyn Ctx) -> Result<Success, Failure> {
-    Ok(Success::data(status_data()).with_text("Agents is a trial: it does not run any task yet."))
+    read(tasks::status(store()?.as_ref(), env!("CARGO_PKG_VERSION")))
+}
+
+#[command(
+    name = "tasks",
+    reads,
+    help = "list the tasks of the agents",
+    help_de = "listet die Aufgaben der Agenten",
+    sys = "one row per task that is not over"
+)]
+fn task_list(_ctx: &dyn Ctx) -> Result<Success, Failure> {
+    read(tasks::tasks(store()?.as_ref()))
+}
+
+#[command(
+    name = "workers",
+    reads,
+    help = "list the workers and what they do",
+    help_de = "listet die Arbeiter und was sie tun",
+    sys = "one row per worker"
+)]
+fn worker_list(_ctx: &dyn Ctx) -> Result<Success, Failure> {
+    read(tasks::workers(store()?.as_ref()))
+}
+
+fn ask(task: u32, wanted: Wanted) -> Result<Success, Failure> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+    tasks::request(store()?.as_ref(), task, wanted, now).map_err(Failure::failed)?;
+    Ok(Success::text(
+        "Noted. The agents act on it at their next look.",
+    ))
+}
+
+#[command(
+    name = "pause",
+    changes,
+    help = "pause a task",
+    help_de = "hält eine Aufgabe an"
+)]
+fn pause(_ctx: &dyn Ctx, args: TaskArgs) -> Result<Success, Failure> {
+    ask(args.task, Wanted::Pause)
+}
+
+#[command(
+    name = "resume",
+    changes,
+    help = "continue a paused task",
+    help_de = "setzt eine angehaltene Aufgabe fort"
+)]
+fn resume(_ctx: &dyn Ctx, args: TaskArgs) -> Result<Success, Failure> {
+    ask(args.task, Wanted::Resume)
+}
+
+#[command(
+    name = "cancel",
+    changes,
+    help = "cancel a task",
+    help_de = "bricht eine Aufgabe ab"
+)]
+fn cancel(_ctx: &dyn Ctx, args: TaskArgs) -> Result<Success, Failure> {
+    ask(args.task, Wanted::Cancel)
+}
+
+#[command(
+    name = "retry",
+    changes,
+    help = "try a failed task again",
+    help_de = "versucht eine gescheiterte Aufgabe erneut"
+)]
+fn retry(_ctx: &dyn Ctx, args: TaskArgs) -> Result<Success, Failure> {
+    ask(args.task, Wanted::Retry)
+}
+
+#[command(
+    name = "rename",
+    changes,
+    help = "give a worker another name",
+    help_de = "gibt einem Arbeiter einen anderen Namen"
+)]
+fn rename(_ctx: &dyn Ctx, args: RenameArgs) -> Result<Success, Failure> {
+    let done = match store()? {
+        Some(store) => store
+            .rename_worker(i64::from(args.worker), &args.name)
+            .map_err(|e| Failure::failed(e.to_string()))?,
+        None => false,
+    };
+    if done {
+        Ok(Success::text("Renamed."))
+    } else {
+        Err(Failure::bad_request(
+            "there is no such worker, or that is not a name",
+        ))
+    }
 }
 
 #[command(
@@ -50,6 +166,13 @@ fn table() -> Commands {
         package = "agents",
         script = "@/bin/agents",
         status,
+        task_list,
+        worker_list,
+        pause,
+        resume,
+        cancel,
+        retry,
+        rename,
         github_check
     )
 }
@@ -73,10 +196,5 @@ mod tests {
     fn commands_tsv_matches_the_code() {
         let checked = table().check(include_str!("../commands.tsv"));
         assert!(checked.is_ok(), "{checked:?}");
-    }
-
-    #[test]
-    fn status_runs_no_task() {
-        assert_eq!(status_data()["tasks"], 0);
     }
 }
