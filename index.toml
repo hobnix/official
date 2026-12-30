@@ -355,7 +355,7 @@ requires_core = ">=1"
 audience = "generic"
 
 [package.media-hub]
-version = "0.2.1"
+version = "0.2.2"
 kind = "extension"
 path = "extensions/media-hub"
 title = "Media hub: watch statistics from the media apps"
