@@ -5,6 +5,7 @@ mod github;
 mod run;
 mod settings;
 mod tasks;
+mod web;
 
 use std::io::Write as _;
 use std::path::Path;
@@ -260,6 +261,61 @@ fn github_check(_ctx: &dyn Ctx) -> Result<Success, Failure> {
     )
 }
 
+#[derive(Args)]
+struct ChangeArgs {
+    /// settings, setup, image, signin or tick
+    what: String,
+    /// the options of `settings`
+    rest: Vec<String>,
+}
+
+#[command(
+    name = "plan",
+    reads,
+    help = "what a change of the Agents page would do",
+    help_de = "was eine Änderung der Seite Agents tun würde",
+    sys = "what a change of the Agents page would do, as data"
+)]
+fn plan_change(_ctx: &dyn Ctx, args: ChangeArgs) -> Result<Success, Failure> {
+    let settings = settings()?;
+    let rows = match web::change(&args.what, &args.rest, &settings) {
+        Ok(change) => web::plan(&change, &settings),
+        Err(reason) => web::refused(reason),
+    };
+    Ok(Success::data(json!(rows)))
+}
+
+#[command(
+    name = "start",
+    changes,
+    timeout = 3600,
+    help = "make a change of the Agents page",
+    help_de = "führt eine Änderung der Seite Agents aus",
+    sys = "do it; answers status done"
+)]
+fn start_change(ctx: &dyn Ctx, args: ChangeArgs) -> Result<Success, Failure> {
+    let mut settings = settings()?;
+    let change = match web::change(&args.what, &args.rest, &settings) {
+        Ok(change) => change,
+        Err(reason) => return Ok(Success::data(json!(web::refused(reason)))),
+    };
+    let done = match change {
+        web::Change::Settings(values) => values
+            .iter()
+            .try_for_each(|(key, value)| settings.set(key, value))
+            .and_then(|()| settings.save(&run::settings_path())),
+        web::Change::Setup => run::setup(&settings),
+        web::Change::Image => run::image(&settings),
+        web::Change::SignIn => run::sign_in(&settings).map(|_| ()),
+        web::Change::Tick => run::run_tick(ctx, &settings, now()?).map(|_| ()),
+    };
+    let rows = match done {
+        Ok(()) => vec![web::row("status", "done")],
+        Err(reason) => web::refused(reason),
+    };
+    Ok(Success::data(json!(rows)))
+}
+
 fn table() -> Commands {
     commands!(
         package = "agents",
@@ -278,7 +334,9 @@ fn table() -> Commands {
         image,
         signin,
         run_tick,
-        github_check
+        github_check,
+        plan_change,
+        start_change
     )
 }
 

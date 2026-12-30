@@ -10,6 +10,9 @@ Not tested on hardware yet.
 - your GitHub user id (the number `id` at `https://api.github.com/users/<login>`)
 - a rule on each repository that only a person merges into the base branch: set it before any key goes on the server
 
+## Use the web page
+The page **System > Agents** does the steps below: **Change settings**, **GitHub App private key**, **Set up network**, **Build image**, **Sign in** and **Run a tick**. Each change shows its plan first. The sign-in itself needs the server's terminal. Not tested on hardware yet.
+
 ## Set the values
 Run each command with your own value.
 
