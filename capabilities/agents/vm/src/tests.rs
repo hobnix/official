@@ -18,6 +18,8 @@ struct State {
     /// The `systemd-run` commands.
     launches: Vec<Vec<String>>,
     active: bool,
+    /// Every `incus` command, as one line.
+    calls: Vec<String>,
     signed_in: bool,
     broken_build: bool,
     /// What `incus query` answers, kept up to date by the commands that change it.
@@ -53,6 +55,10 @@ impl Fake {
                 "",
             ),
             ["systemctl", "restart", ..] => done(0, ""),
+            ["systemctl", "stop", ..] => {
+                let was = std::mem::take(&mut state.active);
+                done(if was { 0 } else { 5 }, "")
+            }
             ["systemctl", ..] if state.active => done(0, "active\n"),
             ["systemctl", ..] => done(3, "inactive\n"),
             ["systemd-run", ..] => {
@@ -91,6 +97,7 @@ impl Fake {
 
 impl Host for Fake {
     fn incus(&mut self, args: &[&str], max: u64) -> Result<Output, Error> {
+        self.state.lock().expect("lock").calls.push(args.join(" "));
         let ok = |out: String| Output {
             code: 0,
             out: out.into_bytes(),
@@ -103,7 +110,7 @@ impl Host for Fake {
                     out: Vec::new(),
                 },
             },
-            ["query", "-X", "PATCH", "-d", body, path] => {
+            ["query", "-X", "PATCH" | "PUT", "-d", body, path] => {
                 let body: Value = serde_json::from_str(body).expect("json");
                 self.state
                     .lock()
@@ -141,36 +148,6 @@ impl Host for Fake {
                     &format!("/1.0/profiles/{name}"),
                     json!({"config": {}, "devices": {}}),
                 );
-                ok(String::new())
-            }
-            [
-                "profile",
-                "device",
-                "add",
-                profile,
-                name,
-                kind,
-                settings @ ..,
-            ] => {
-                let mut device = json!({"type": kind});
-                for pair in settings {
-                    let (key, value) = pair.split_once('=').expect("pair");
-                    device[key] = value.into();
-                }
-                let mut state = self.state.lock().expect("lock");
-                state
-                    .api
-                    .get_mut(&format!("/1.0/profiles/{profile}"))
-                    .expect("made")["devices"][*name] = device;
-                ok(String::new())
-            }
-            ["profile", "device", "remove", profile, name] => {
-                let mut state = self.state.lock().expect("lock");
-                let devices = &mut state
-                    .api
-                    .get_mut(&format!("/1.0/profiles/{profile}"))
-                    .expect("made")["devices"];
-                devices.as_object_mut().expect("object").remove(*name);
                 ok(String::new())
             }
             ["config", ..] => ok(String::new()),
@@ -216,6 +193,13 @@ impl Host for Fake {
             }
             ["file", "push", .., from, to] => {
                 let path = to.find('/').map(|at| &to[at..]).expect("a path");
+                // as Linux does: the file of a program that runs cannot be written over
+                if path == "/usr/local/bin/agents" && self.state.lock().expect("lock").active {
+                    return Ok(Output {
+                        code: 1,
+                        out: Vec::new(),
+                    });
+                }
                 // always below the stand-in's folder, whatever the path: a test never writes to this machine
                 let to = self.root.join(path.trim_start_matches('/'));
                 std::fs::create_dir_all(to.parent().expect("parent")).expect("folder");
@@ -611,6 +595,21 @@ fn the_sign_in_vm_is_made_only_in_a_closed_network() {
 }
 
 type Change = fn(&mut Value);
+
+#[test]
+fn setup_writes_the_profile_once_and_in_one_step() {
+    let (mut w, _start) = World::new();
+    let network = network(&w);
+    w.runtime.setup(&network).expect("setup");
+    w.runtime.setup(&network).expect("again");
+    let calls = w.fake.state.lock().expect("lock").calls.clone();
+    let writes = calls
+        .iter()
+        .filter(|c| c.contains("PUT") && c.contains("/1.0/profiles/agents"))
+        .count();
+    assert_eq!(writes, 1);
+    assert!(!calls.iter().any(|c| c.contains("profile device")));
+}
 
 #[test]
 fn any_change_of_the_network_stops_the_agents() {
