@@ -19,6 +19,7 @@ struct State {
     launches: Vec<Vec<String>>,
     active: bool,
     signed_in: bool,
+    broken_build: bool,
     /// What `incus query` answers, kept up to date by the commands that change it.
     api: BTreeMap<String, Value>,
 }
@@ -46,6 +47,12 @@ impl Fake {
         let mut state = self.state.lock().expect("lock");
         match command {
             ["true"] | ["chown", ..] => done(0, ""),
+            // never run on this machine
+            ["sh", script] => done(
+                i32::from(state.broken_build && script.starts_with("/root/")),
+                "",
+            ),
+            ["systemctl", "restart", ..] => done(0, ""),
             ["systemctl", ..] if state.active => done(0, "active\n"),
             ["systemctl", ..] => done(3, "inactive\n"),
             ["systemd-run", ..] => {
@@ -167,6 +174,14 @@ impl Host for Fake {
                 ok(String::new())
             }
             ["config", ..] => ok(String::new()),
+            ["publish", vm, "--alias", alias, "--reuse"] => {
+                assert!(
+                    !self.state.lock().expect("lock").vms[*vm],
+                    "published while stopped"
+                );
+                self.put(&format!("/1.0/images/aliases/{alias}"), json!({}));
+                ok(String::new())
+            }
             ["list", _, _, _, columns] => {
                 let state = self.state.lock().expect("lock");
                 ok(state
@@ -555,6 +570,44 @@ fn ready_needs_a_closed_network_the_sign_in_vm_and_a_login() {
         .insert("agent-signin".into(), false);
     assert_eq!(w.runtime.ready(), Err(Error::Auth));
     assert!(!running(&w), "stopped after a failed check too");
+}
+
+#[test]
+fn the_image_is_built_in_a_vm_of_its_own_that_goes_again() {
+    let (mut w, _start) = World::new();
+    w.runtime.build_image("br-home", "apps").expect("built");
+    w.runtime.build_image("br-home", "apps").expect("and again");
+    let alias = format!("/1.0/images/aliases/{}", w.runtime.config.image);
+    {
+        let state = w.fake.state.lock().expect("lock");
+        assert!(state.api.contains_key(&alias), "published");
+        assert!(!state.vms.contains_key("agents-build"), "removed");
+    }
+    w.fake.state.lock().expect("lock").broken_build = true;
+    assert!(w.runtime.build_image("br-home", "apps").is_err());
+    let state = w.fake.state.lock().expect("lock");
+    assert!(!state.vms["agents-build"], "kept for a look, stopped");
+}
+
+#[test]
+fn the_sign_in_vm_is_made_only_in_a_closed_network() {
+    let (mut w, _start) = World::new();
+    assert!(w.runtime.sign_in_vm().is_err(), "no network");
+    assert!(
+        !w.fake
+            .state
+            .lock()
+            .expect("lock")
+            .vms
+            .contains_key("agent-signin")
+    );
+    let network = network(&w);
+    w.runtime.setup(&network).expect("setup");
+    assert_eq!(w.runtime.sign_in_vm().expect("made"), "agent-signin");
+    assert!(
+        w.fake.state.lock().expect("lock").vms["agent-signin"],
+        "runs for the person"
+    );
 }
 
 type Change = fn(&mut Value);

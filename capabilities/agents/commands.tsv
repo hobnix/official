@@ -13,5 +13,7 @@ user	ext agents settings	@/bin/agents	-	show the settings of the agents	zeigt di
 sys	sys ext agents settings	@/bin/agents	-	the settings, as key and value	-	reads,proto
 user	ext agents set	@/bin/agents	-	set one setting of the agents	setzt eine Einstellung der Agenten	changes,proto
 user	ext agents setup	@/bin/agents	-	make the closed network of the task VMs and its proxy	legt das abgeschottete Netz der Aufgaben-VMs und seinen Proxy an	changes,timeout:900,proto
+user	ext agents image	@/bin/agents	-	build the image of the task VMs	baut das Abbild der Aufgaben-VMs	changes,timeout:3600,proto
+user	ext agents signin	@/bin/agents	-	start the VM in which you sign in to Claude	startet die VM, in der man sich bei Claude anmeldet	changes,timeout:900,proto
 user	ext agents tick	@/bin/agents	-	look at every task once and take the next step	sieht jede Aufgabe einmal an und macht den nächsten Schritt	changes,timeout:3600,proto
 user	ext agents github	@/bin/agents	-	check that GitHub answers over HTTPS	prüft, ob GitHub über HTTPS antwortet	reads,timeout:30,proto

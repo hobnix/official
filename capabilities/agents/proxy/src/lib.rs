@@ -13,8 +13,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// The first list (V8). The project's binary cache is added in the settings.
-pub const FIRST_HOSTS: [&str; 7] = [
+pub const FIRST_HOSTS: [&str; 8] = [
     "api.anthropic.com",
+    // signing in and renewing the sign-in (Claude Code, "Network access requirements")
+    "platform.claude.com",
     "github.com",
     "codeload.github.com",
     "cache.nixos.org",

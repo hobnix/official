@@ -8,6 +8,16 @@ use agents_runtime::Error;
 
 /// Seconds a single `incus` call may take (a VM is created from a local image).
 const TIME_LIMIT: &str = "600";
+/// Building the image: the steps inside the build VM, and packing its disk.
+const BUILD_TIME_LIMIT: &str = "2400";
+
+fn time_limit(args: &[&str]) -> &'static str {
+    if args.contains(&crate::image::SCRIPT) || args.first() == Some(&"publish") {
+        BUILD_TIME_LIMIT
+    } else {
+        TIME_LIMIT
+    }
+}
 
 pub struct Output {
     pub code: i32,
@@ -39,7 +49,7 @@ pub struct Incus {
 impl Incus {
     fn spawn(&self, args: &[&str]) -> Result<std::process::Child, Error> {
         Command::new("timeout")
-            .arg(TIME_LIMIT)
+            .arg(time_limit(args))
             .arg(&self.program)
             .args(args)
             .stdin(Stdio::null())
