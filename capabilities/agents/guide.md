@@ -61,9 +61,32 @@ sudo hs ext agents setup
 
 The command can be run again at any time. No VM starts while the network differs from what the command makes, also after a change by hand.
 
+## Build the image of the task VMs
+The image holds Claude Code, git, and the tools that the tests of the Hobnix repositories call. Building it takes a while and needs the internet. Run it again about once a month.
+
+```bash
+sudo hs ext agents image
+```
+
+## Sign in to Claude
+Start the sign-in VM. The command prints the two commands for the next step.
+
+```bash
+sudo hs ext agents signin
+```
+
+```bash
+sudo incus exec agent-signin --user 1000 --group 1000 -t -- agents-login
+```
+
+Claude Code shows a link: open it in your browser, sign in, and paste the code back. Then stop the VM.
+
+```bash
+sudo incus stop agent-signin
+```
+
 ## What is still missing
-- an image for the task VMs, and the VM where you sign in to Claude
-- the GitHub App key: the package cannot take it yet
+- the GitHub App key: the package cannot take it yet, so no issue is taken up
 - a timer: nothing runs by itself
 
 ## Know the risks

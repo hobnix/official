@@ -237,6 +237,14 @@ impl<H: Host> VmRuntime<H> {
             ],
             crate::MAX_FILE,
         )?;
+        // a Debian image configures its first card only; without this the proxy has no way out
+        let outside = "[Match]\nName=eth1\n[Network]\nDHCP=ipv4\n[DHCPv4]\nRouteMetric=100\n";
+        self.push_text(PROXY_VM, outside, "/etc/systemd/network/eth1.network", true)?;
+        self.must(
+            PROXY_VM,
+            true,
+            &["systemctl", "restart", "systemd-networkd"],
+        )?;
         let list = network.hosts.join("\n") + "\n";
         self.push_text(PROXY_VM, &list, "/etc/agents-proxy.hosts", true)?;
         // a unit that is not there stops with an error: that is fine

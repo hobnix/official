@@ -8,6 +8,7 @@
 //! and checked by `verify` before every look at the sign-in (V6, V7).
 
 mod host;
+mod image;
 mod network;
 mod record;
 mod settings;

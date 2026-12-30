@@ -17,6 +17,17 @@ pub const STATE: &str = "/var/lib/hs/agents";
 const GIT_DIR: &str = "/var/lib/hs-agents-git";
 const NOBODY: (u32, u32) = (65534, 65534);
 const PROXY_IMAGE: &str = "images:debian/13";
+const BUILD_TOOLS: [&str; 9] = [
+    "bash scripts/dev/t",
+    "bash -n",
+    "shellcheck",
+    "shfmt",
+    "python3",
+    "cargo",
+    "nix-shell",
+    "npm ci",
+    "npm run",
+];
 
 pub fn settings_path() -> PathBuf {
     Path::new(STATE).join("settings.json")
@@ -37,7 +48,8 @@ fn runtime(settings: &Settings) -> Result<VmRuntime<Incus>, String> {
         claude_config_dir: "/var/lib/claude".into(),
         model: optional(&settings.model),
         effort: optional(&settings.effort),
-        allow: Vec::new(),
+        // ADR 0053 R8: the test runner and the build tools of the repositories. They run code of the repository: the VM is the boundary.
+        allow: BUILD_TOOLS.map(|c| format!("Bash({c} *)")).to_vec(),
         state_dir: Path::new(STATE).join("vm"),
         max_bundle: 100 * 1024 * 1024,
         boot_wait: Duration::from_secs(2),
@@ -67,6 +79,21 @@ pub fn setup(settings: &Settings) -> Result<(), String> {
     let mut runtime = runtime(settings)?;
     runtime.setup(&network).map_err(|e| e.to_string())?;
     runtime.verify().map_err(|e| e.to_string())
+}
+
+/// The image of the task VMs.
+pub fn image(settings: &Settings) -> Result<(), String> {
+    if settings.uplink.is_empty() || settings.pool.is_empty() {
+        return Err("set first: uplink, pool".into());
+    }
+    runtime(settings)?
+        .build_image(&settings.uplink, &settings.pool)
+        .map_err(|e| e.to_string())
+}
+
+/// The VM in which the person signs in, running.
+pub fn sign_in(settings: &Settings) -> Result<String, String> {
+    runtime(settings)?.sign_in_vm().map_err(|e| e.to_string())
 }
 
 /// The notices of the store as events of the package; one that cannot be sent is tried at the next tick.

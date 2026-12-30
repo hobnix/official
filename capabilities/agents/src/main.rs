@@ -82,6 +82,32 @@ fn setup(_ctx: &dyn Ctx) -> Result<Success, Failure> {
 }
 
 #[command(
+    name = "image",
+    changes,
+    timeout = 3600,
+    help = "build the image of the task VMs",
+    help_de = "baut das Abbild der Aufgaben-VMs"
+)]
+fn image(_ctx: &dyn Ctx) -> Result<Success, Failure> {
+    run::image(&settings()?).map_err(Failure::failed)?;
+    Ok(Success::text("The image is built."))
+}
+
+#[command(
+    name = "signin",
+    changes,
+    timeout = 900,
+    help = "start the VM in which you sign in to Claude",
+    help_de = "startet die VM, in der man sich bei Claude anmeldet"
+)]
+fn signin(_ctx: &dyn Ctx) -> Result<Success, Failure> {
+    let vm = run::sign_in(&settings()?).map_err(Failure::failed)?;
+    Ok(Success::text(format!(
+        "Sign in:  sudo incus exec {vm} --user 1000 --group 1000 -t -- agents-login\nThen:     sudo incus stop {vm}"
+    )))
+}
+
+#[command(
     name = "tick",
     changes,
     timeout = 3600,
@@ -249,6 +275,8 @@ fn table() -> Commands {
         show_settings,
         set_setting,
         setup,
+        image,
+        signin,
         run_tick,
         github_check
     )
