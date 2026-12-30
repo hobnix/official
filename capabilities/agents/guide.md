@@ -5,7 +5,7 @@ Hobnix Agents will have Claude Code work on GitHub issues, each task in a virtua
 Not tested on hardware yet.
 
 ## Before you start
-- a server with the `agents` package installed and a ZFS pool for virtual machines
+- a server with Hobnix 0.15.0-beta.2 or newer, the `agents` package installed and a ZFS pool for virtual machines
 - a GitHub App that you own, installed only on the repositories the agents work in; note its app id and installation id
 - your GitHub user id (the number `id` at `https://api.github.com/users/<login>`)
 - a rule on each repository that only a person merges into the base branch: set it before any key goes on the server
@@ -52,6 +52,13 @@ A task VM can also get less memory, from 4 GiB up. Whether that is enough depend
 sudo hs ext agents set memory 6
 ```
 
+## Give it the App key
+The private key of your GitHub App is a `.pem` file. Store it, then delete the copy on the server.
+
+```bash
+sudo hs pkg secret set agents app-key < <key-file>
+```
+
 ## Make the closed network
 The task VMs get a network of their own. From it they reach one thing: a proxy that lets through a short list of hosts, such as GitHub and the Claude service.
 
@@ -86,7 +93,6 @@ sudo incus stop agent-signin
 ```
 
 ## What is still missing
-- the GitHub App key: the package cannot take it yet, so no issue is taken up
 - a timer: nothing runs by itself
 
 ## Know the risks
@@ -104,7 +110,7 @@ sudo hs ext agents settings
 sudo hs ext agents tick
 ```
 
-`settings` shows your values. `tick` answers `not-configured` with the names that are missing, or `no-key` once all are set.
+`settings` shows your values. `tick` answers `not-configured` with the names that are missing, `no-key` without the App key, and `ran` once it looked at the issues.
 
 ## If something goes wrong
 | Symptom | Cause | Fix |

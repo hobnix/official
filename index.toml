@@ -32,7 +32,7 @@ version = "0.1.0"
 kind = "capability"
 path = "capabilities/agents"
 title = "Hobnix Agents: will have Claude Code work on GitHub issues in its own VM (not running yet)"
-requires_core = ">=11"
+requires_core = ">=12"
 audience = "generic"
 
 [package.bazarr]
