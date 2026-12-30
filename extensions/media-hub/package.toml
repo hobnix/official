@@ -25,7 +25,7 @@ health_interval = 30
 # commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).
 [[binary]]
 path = "bin/media-svc"
-sha256 = "55e4ffff624946c30754309ef7b1a9ee5f5d627071548c23bd1e9018cd4d8abd"
+sha256 = "32e716790f69fbf8330f77c9cb592dbc2e8c0c2a7db012a5f159700a3c0d7dcc"
 bin = "media-svc"
 target = "x86_64-unknown-linux-musl"
 
