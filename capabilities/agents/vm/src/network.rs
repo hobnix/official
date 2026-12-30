@@ -5,7 +5,7 @@
 //! only half made stops the agents instead of letting a VM out.
 
 use agents_runtime::Error;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{Host, VmRuntime};
 
@@ -149,26 +149,27 @@ impl<H: Host> VmRuntime<H> {
                 ],
             ),
         ];
-        let there = self
-            .query(&format!("/1.0/profiles/{profile}"))?
-            .unwrap_or(Value::Null);
-        if let Some(devices) = there["devices"].as_object() {
-            for name in devices.keys() {
-                self.run(
-                    &["profile", "device", "remove", &profile, name],
-                    crate::MAX_FILE,
-                )?;
-            }
-        }
-        for (name, settings) in &disks {
-            let mut args = vec!["profile", "device", "add", &profile, name];
-            // `type=x` is the word of the device type
-            let kind = settings
-                .first()
-                .map_or("", |s| s.trim_start_matches("type="));
-            args.push(kind);
-            args.extend(settings.iter().skip(1).map(String::as_str));
-            self.run(&args, crate::MAX_FILE)?;
+        // One write of the whole profile, and only when it differs: removing a device first would take it from the VMs that run, and Incus
+        // refuses to remove the root disk while a VM relies on it.
+        let devices: serde_json::Map<String, Value> = disks
+            .iter()
+            .map(|(name, settings)| {
+                let device = settings
+                    .iter()
+                    .filter_map(|s| s.split_once('='))
+                    .map(|(key, value)| (key.to_string(), Value::from(value)))
+                    .collect();
+                ((*name).to_string(), Value::Object(device))
+            })
+            .collect();
+        let wanted = json!({"config": {}, "description": "", "devices": devices});
+        let path = format!("/1.0/profiles/{profile}");
+        let there = self.query(&path)?.unwrap_or(Value::Null);
+        if there["devices"] != wanted["devices"] || there["config"] != wanted["config"] {
+            self.run(
+                &["query", "-X", "PUT", "-d", &wanted.to_string(), &path],
+                crate::MAX_FILE,
+            )?;
         }
         self.proxy(network)
     }
@@ -224,6 +225,13 @@ impl<H: Host> VmRuntime<H> {
             )?;
         }
         self.boot(PROXY_VM)?;
+        // Stopped before the copy: a program that runs cannot be written over. A unit that is not there stops with an error: that is fine.
+        let _ = self.exec(
+            PROXY_VM,
+            true,
+            &["systemctl", "stop", PROXY_UNIT],
+            crate::MAX_FILE,
+        )?;
         let target = format!("{PROXY_VM}/usr/local/bin/agents");
         self.run(
             &[
@@ -247,13 +255,6 @@ impl<H: Host> VmRuntime<H> {
         )?;
         let list = network.hosts.join("\n") + "\n";
         self.push_text(PROXY_VM, &list, "/etc/agents-proxy.hosts", true)?;
-        // a unit that is not there stops with an error: that is fine
-        let _ = self.exec(
-            PROXY_VM,
-            true,
-            &["systemctl", "stop", PROXY_UNIT],
-            crate::MAX_FILE,
-        )?;
         let listen = format!("{PROXY_ADDRESS}:{PROXY_PORT}");
         self.must(
             PROXY_VM,
