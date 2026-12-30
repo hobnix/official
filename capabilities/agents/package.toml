@@ -9,8 +9,8 @@ title_de = "Hobnix Agents: soll Claude Code in einer eigenen VM an GitHub-Issues
 requires_core = ">=12"   # 12 = package secrets (ADR 0057); the 0.15 SDK is a build input only
 audience = "generic"
 protocol = [1]
-# web.read = the status block of the page; net:internet = the command `github` (declared and shown only, `net` is not enforced)
-permissions = ["web.read", "net:internet", "secrets:app-key", "events.emit:pkg.agents.*"]
+# web.read = what the page shows, web.change = its buttons and forms; net:internet = the command `github` (declared and shown only, `net` is not enforced)
+permissions = ["web.read", "web.change", "net:internet", "secrets:app-key", "events.emit:pkg.agents.*"]
 module = "module.nix"
 requires_nix_api = 1
 
@@ -71,11 +71,67 @@ words = "workers"
 kind = "tsv"
 ttl = 10
 
+[[web.reads]]
+words = "settings"
+kind = "tsv"
+ttl = 10
+
+[[web.changes]]
+patterns = ['^setup$']
+
+[[web.changes]]
+patterns = ['^image$']
+
+[[web.changes]]
+patterns = ['^signin$']
+
+[[web.changes]]
+patterns = ['^tick$']
+
+# an empty value keeps the setting (agents-web.sh)
+[[web.changes]]
+fixed = ['^settings$']
+opts = [
+  { flag = "--app-id", pattern = '^[0-9]{0,18}$' },
+  { flag = "--installation-id", pattern = '^[0-9]{0,18}$' },
+  { flag = "--owners", pattern = '^[0-9, ]{0,200}$' },
+  { flag = "--repositories", pattern = '^[A-Za-z0-9_./, -]{0,500}$' },
+  { flag = "--uplink", pattern = '^([A-Za-z0-9][A-Za-z0-9_.-]{0,99})?$' },
+  { flag = "--pool", pattern = '^([A-Za-z0-9][A-Za-z0-9_.-]{0,99})?$' },
+  { flag = "--slots", pattern = '^[12]?$' },
+  { flag = "--memory", pattern = '^([4-9]|[12][0-9]|3[0-2])?$' },
+]
+
 [web.page]
 title = "Agents"
-sub = "Not running yet: no task is taken up."
+sub = "No timer yet: a task moves on when you start a tick."
 icon = "robot"
 group = "system"
+
+[[web.page.actions]]
+label = "Run a tick"
+icon = "play"
+primary = true
+plan = ["ext/agents", "tick"]
+planTitle = "Run one tick"
+
+[[web.page.actions]]
+label = "Set up network"
+icon = "network"
+plan = ["ext/agents", "setup"]
+planTitle = "Make the closed network"
+
+[[web.page.actions]]
+label = "Build image"
+icon = "package"
+plan = ["ext/agents", "image"]
+planTitle = "Build the image of the task VMs"
+
+[[web.page.actions]]
+label = "Sign in"
+icon = "key"
+plan = ["ext/agents", "signin"]
+planTitle = "Start the sign-in VM"
 
 [[web.page.blocks]]
 type = "kv"
@@ -110,3 +166,85 @@ columns = [
   { key = "name", label = "Name" },
   { key = "doing", label = "Doing" },
 ]
+
+[[web.page.blocks]]
+type = "kv"
+title = "Settings"
+read = "settings"
+pairs = true
+
+[[web.page.blocks]]
+type = "form"
+title = "Change settings"
+submit = "Change"
+plan = ["ext/agents", "settings", "--app-id", "{app_id}", "--installation-id", "{installation_id}", "--owners", "{owners}", "--repositories", "{repositories}", "--uplink", "{uplink}", "--pool", "{pool}", "--slots", "{slots}", "--memory", "{memory}"]
+planTitle = "Change the settings of the agents"
+
+[[web.page.blocks.fields]]
+key = "app_id"
+label = "GitHub App id"
+type = "text"
+pattern = '^[0-9]{1,18}$'
+invalid = "Digits only."
+hint = "Leave a field empty to keep its value."
+
+[[web.page.blocks.fields]]
+key = "installation_id"
+label = "Installation id"
+type = "text"
+pattern = '^[0-9]{1,18}$'
+invalid = "Digits only."
+
+[[web.page.blocks.fields]]
+key = "owners"
+label = "GitHub user ids that count"
+type = "text"
+pattern = '^[0-9]+( *, *[0-9]+)*$'
+invalid = "Numbers, separated by commas."
+
+[[web.page.blocks.fields]]
+key = "repositories"
+label = "Repositories"
+type = "text"
+placeholder = "owner/name"
+pattern = '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+( *, *[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$'
+invalid = "owner/name, separated by commas."
+
+[[web.page.blocks.fields]]
+key = "uplink"
+label = "Bridge with internet access"
+type = "text"
+pattern = '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+invalid = "The name of a bridge."
+
+[[web.page.blocks.fields]]
+key = "pool"
+label = "Storage pool of the VMs"
+type = "text"
+pattern = '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'
+invalid = "The name of a storage pool."
+
+[[web.page.blocks.fields]]
+key = "slots"
+label = "Tasks at once"
+type = "text"
+pattern = '^[12]$'
+invalid = "1 or 2."
+
+[[web.page.blocks.fields]]
+key = "memory"
+label = "Memory of one task VM (GiB)"
+type = "text"
+pattern = '^([4-9]|[12][0-9]|3[0-2])$'
+invalid = "4 to 32."
+
+[[web.page.blocks]]
+type = "form"
+title = "GitHub App private key"
+submit = "Set the key"
+
+[[web.page.blocks.fields]]
+key = "value"
+label = "Private key (the whole .pem file)"
+type = "secret"
+secret = "app-key"

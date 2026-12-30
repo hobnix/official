@@ -17,3 +17,7 @@ user	ext agents image	@/bin/agents	-	build the image of the task VMs	baut das Ab
 user	ext agents signin	@/bin/agents	-	start the VM in which you sign in to Claude	startet die VM, in der man sich bei Claude anmeldet	changes,timeout:900,proto
 user	ext agents tick	@/bin/agents	-	look at every task once and take the next step	sieht jede Aufgabe einmal an und macht den nächsten Schritt	changes,timeout:3600,proto
 user	ext agents github	@/bin/agents	-	check that GitHub answers over HTTPS	prüft, ob GitHub über HTTPS antwortet	reads,timeout:30,proto
+user	ext agents plan	@/bin/agents	-	what a change of the Agents page would do	was eine Änderung der Seite Agents tun würde	reads,proto
+sys	sys ext agents plan	@/bin/agents	-	what a change of the Agents page would do, as data	-	reads,proto
+user	ext agents start	@/bin/agents	-	make a change of the Agents page	führt eine Änderung der Seite Agents aus	changes,timeout:3600,proto
+sys	sys ext agents start	@/bin/agents	-	do it; answers status done	-	changes,timeout:3600,proto
