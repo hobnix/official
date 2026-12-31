@@ -100,10 +100,13 @@ fi
 
 # start
 run() {
-  local rc=0 out
+  local rc=0 out why
   out=$("$@" </dev/null 2>&1) || rc=$?
   if [ "$rc" -ne 0 ]; then
-    printf 'status\trefused\nreason\t%s\n' "$(printf '%s' "$out" | sed -e 's/^[[:space:]]*//' -e 's/^[✗!] *//' | awk 'NF' | tail -n 1)"
+    # a refusal in key lines (manage-ct.sh) names the cause in its reason line, with lines for programs after it; else the last line says it
+    why=$(awk -F'\t' '$1 == "reason" && $2 != "" { text = $2 } END { print text }' <<<"$out")
+    [ -n "$why" ] || why=$(printf '%s' "$out" | sed -e 's/^[[:space:]]*//' -e 's/^[✗!] *//' | awk 'NF' | tail -n 1)
+    printf 'status\trefused\nreason\t%s\n' "$why"
     exit 1
   fi
 }

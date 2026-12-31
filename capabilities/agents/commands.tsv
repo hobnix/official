@@ -1,0 +1,23 @@
+user	ext agents status	@/bin/agents	-	show what the agents are doing	zeigt, was die Agenten tun	reads,proto
+sys	sys ext agents status	@/bin/agents	-	the state of the agents, as key and value	-	reads,proto
+user	ext agents tasks	@/bin/agents	-	list the tasks of the agents	listet die Aufgaben der Agenten	reads,proto
+sys	sys ext agents tasks	@/bin/agents	-	one row per task that is not over	-	reads,proto
+user	ext agents workers	@/bin/agents	-	list the workers and what they do	listet die Arbeiter und was sie tun	reads,proto
+sys	sys ext agents workers	@/bin/agents	-	one row per worker	-	reads,proto
+user	ext agents pause	@/bin/agents	-	pause a task	hält eine Aufgabe an	changes,proto
+user	ext agents resume	@/bin/agents	-	continue a paused task	setzt eine angehaltene Aufgabe fort	changes,proto
+user	ext agents cancel	@/bin/agents	-	cancel a task	bricht eine Aufgabe ab	changes,proto
+user	ext agents retry	@/bin/agents	-	try a failed task again	versucht eine gescheiterte Aufgabe erneut	changes,proto
+user	ext agents rename	@/bin/agents	-	give a worker another name	gibt einem Arbeiter einen anderen Namen	changes,proto
+user	ext agents settings	@/bin/agents	-	show the settings of the agents	zeigt die Einstellungen der Agenten	reads,proto
+sys	sys ext agents settings	@/bin/agents	-	the settings, as key and value	-	reads,proto
+user	ext agents set	@/bin/agents	-	set one setting of the agents	setzt eine Einstellung der Agenten	changes,proto
+user	ext agents setup	@/bin/agents	-	make the closed network of the task VMs and its proxy	legt das abgeschottete Netz der Aufgaben-VMs und seinen Proxy an	changes,timeout:900,proto
+user	ext agents image	@/bin/agents	-	build the image of the task VMs	baut das Abbild der Aufgaben-VMs	changes,timeout:3600,proto
+user	ext agents signin	@/bin/agents	-	start the VM in which you sign in to Claude	startet die VM, in der man sich bei Claude anmeldet	changes,timeout:900,proto
+user	ext agents tick	@/bin/agents	-	look at every task once and take the next step	sieht jede Aufgabe einmal an und macht den nächsten Schritt	changes,timeout:3600,proto
+user	ext agents github	@/bin/agents	-	check that GitHub answers over HTTPS	prüft, ob GitHub über HTTPS antwortet	reads,timeout:30,proto
+user	ext agents plan	@/bin/agents	-	what a change of the Agents page would do	was eine Änderung der Seite Agents tun würde	reads,proto
+sys	sys ext agents plan	@/bin/agents	-	what a change of the Agents page would do, as data	-	reads,proto
+user	ext agents start	@/bin/agents	-	make a change of the Agents page	führt eine Änderung der Seite Agents aus	changes,timeout:3600,proto
+sys	sys ext agents start	@/bin/agents	-	do it; answers status done	-	changes,timeout:3600,proto

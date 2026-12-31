@@ -34,6 +34,8 @@ chmod +x "$WORK/incus"
 cat > "$WORK/ct" <<'F'
 #!/usr/bin/env bash
 echo "$*" >> "$CT_LOG"
+# CT_SAYS: what a failing manage-ct.sh prints (\t and \n are read as tab and newline)
+[ -z "${CT_SAYS:-}" ] || { printf '%b\n' "$CT_SAYS"; exit 1; }
 F
 export HS_INCUS=$WORK/incus INC_LOG=$WORK/inc.log HS_CT=$WORK/ct CT_LOG=$WORK/ct.log
 
@@ -95,6 +97,14 @@ check "unknown lobby refused" bash -c "! $C plan ghost restore a >/dev/null"
 check "hostile snapshot name refused" bash -c "! $C plan minecraft restore '../x' >/dev/null"
 check_out "restore start answers done" "status.done" bash -c "$C start minecraft restore c | tr '\t' ' '"
 check_eq "manage-ct got the restore" "mc --restore c" "$(cat "$CT_LOG")"
+# a restore that manage-ct.sh refuses: the lobby answers two lines, with the text of the cause
+busy="status\trefused\nreason\tan older line\nreason\t'mc' is busy: the job backup runs\nfix\ths jobs\ncode\tinstance.busy"
+rc=0; out=$(CT_SAYS=$busy $C start minecraft restore c) || rc=$?
+check_eq "refusal in key lines: the text of the last reason line" "$(printf "status\trefused\nreason\t'mc' is busy: the job backup runs")" "$out"
+check_eq "refusal in key lines: exit 1" 1 "$rc"
+rc=0; out=$(CT_SAYS="restoring c\n\n  ✗ 'mc' could not be restored\n" $C start minecraft restore c) || rc=$?
+check_eq "a single failure line: the last line, without its mark" "$(printf "status\trefused\nreason\t'mc' could not be restored")" "$out"
+check_eq "a single failure line: exit 1" 1 "$rc"
 check_out "add without port needs" "needs.port" bash -c "$C plan fresh add --instance idle | tr '\t' ' '"
 check_out "add start" "status.done" bash -c "$C start fresh add --instance idle --port 9000 --game Valheim | tr '\t' ' '"
 check_out "added lobby is listed" "fresh +idle +9000 +Valheim" bash -c "$L --list | tr '\t' ' '"

@@ -245,7 +245,10 @@ else
   ok "$(t 'Added to %s:  %s' "$machine" "$line")"
   # winbind cannot start before the join, so the rebuild can end with an error although the new configuration is active:
   # carry on when the configuration names the domain now (a rebuild that really failed does not)
-  if ! bash "$scripts/rebuild.sh"; then
+  # a core with instance locks has recipe_rebuild: it frees the locks of this recipe first, because the rebuild needs the lock over all
+  # instances. An older core has no such function.
+  if declare -F recipe_rebuild >/dev/null; then rebuild=(recipe_rebuild); else rebuild=(bash "$scripts/rebuild.sh"); fi
+  if ! "${rebuild[@]}"; then
     [ "$(testparm -s --parameter-name=security 2>/dev/null)" = ADS ] ||
       fail "$(t 'The rebuild failed. Read the messages above, fix it, run hs rebuild, then start the recipe again.')"
     note "$(t 'The rebuild ended with an error from the domain service: it cannot start before this server has joined. Continuing with the join.')"

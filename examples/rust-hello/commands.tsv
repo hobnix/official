@@ -1,0 +1,2 @@
+# made from the code: cargo run -- --commands-tsv (cargo test fails when the two differ)
+user	ext rust-hello greet	@/bin/rust-hello	-	greet someone	grüßt jemanden	reads,proto

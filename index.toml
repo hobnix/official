@@ -27,6 +27,14 @@ title = "one login for your services (AD accounts for you, local accounts for fr
 requires_core = ">=1"
 audience = "generic"
 
+[package.agents]
+version = "0.1.0"
+kind = "capability"
+path = "capabilities/agents"
+title = "Hobnix Agents: will have Claude Code work on GitHub issues in its own VM (not running yet)"
+requires_core = ">=12"
+audience = "generic"
+
 [package.bazarr]
 version = "1.1.1"
 kind = "recipe"
@@ -68,7 +76,7 @@ requires_core = ">=6"
 audience = "generic"
 
 [package.domain]
-version = "1.0.2"
+version = "1.0.3"
 kind = "recipe"
 path = "recipes/domain"
 title = "the domain controller for users and groups, and this server joined to it"
@@ -331,7 +339,7 @@ requires_core = ">=4"
 audience = "generic"
 
 [package.game-lobbies]
-version = "0.1.0"
+version = "0.1.1"
 kind = "extension"
 path = "extensions/game-lobbies"
 title = "Game lobbies: active lobbies, worlds and snapshots, wake link"
@@ -347,7 +355,7 @@ requires_core = ">=1"
 audience = "generic"
 
 [package.media-hub]
-version = "0.2.1"
+version = "0.2.2"
 kind = "extension"
 path = "extensions/media-hub"
 title = "Media hub: watch statistics from the media apps"

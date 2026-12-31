@@ -1,7 +1,7 @@
 # Manifest of a package (docs/PLAN-packages.md). The rest of this extension is described by capability.toml beside it until the
 # packages move out of this repository.
 name = "media-hub"
-version = "0.2.1"
+version = "0.2.2"
 kind = "extension"
 title = "Media hub: watch statistics from the media apps"
 title_de = "Medien-Hub: Statistik aus den Medien-Apps"
@@ -25,7 +25,7 @@ health_interval = 30
 # commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).
 [[binary]]
 path = "bin/media-svc"
-sha256 = "55e4ffff624946c30754309ef7b1a9ee5f5d627071548c23bd1e9018cd4d8abd"
+sha256 = "32e716790f69fbf8330f77c9cb592dbc2e8c0c2a7db012a5f159700a3c0d7dcc"
 bin = "media-svc"
 target = "x86_64-unknown-linux-musl"
 
@@ -67,4 +67,4 @@ retention = "audit"
 payload = ["title", "app?"]
 
 [meta]
-changes = "media-hub: works with Jellyfin 12, and no longer fails at start by chance"
+changes = "rust: use the hobnix-pkg SDK crates of core 0.14.1 (hobnix/core1262)"
