@@ -17,8 +17,11 @@ pub const STATE: &str = "/var/lib/hs/agents";
 const GIT_DIR: &str = "/var/lib/hs-agents-git";
 const NOBODY: (u32, u32) = (65534, 65534);
 const PROXY_IMAGE: &str = "images:debian/13";
-const BUILD_TOOLS: [&str; 9] = [
+// A rule matches the start of a command as it is typed, so the test runner is listed in each way a repository's documents write it.
+const BUILD_TOOLS: [&str; 11] = [
     "bash scripts/dev/t",
+    "scripts/dev/t",
+    "./scripts/dev/t",
     "bash -n",
     "shellcheck",
     "shfmt",
@@ -152,4 +155,16 @@ pub fn run_tick(ctx: &dyn Ctx, settings: &Settings, now: i64) -> Result<Value, S
         "tasks": report.tasks,
         "errors": report.errors.join("; "),
     }))
+}
+
+#[cfg(test)]
+mod build_tools_tests {
+    use super::BUILD_TOOLS;
+
+    #[test]
+    fn the_test_runner_may_be_typed_as_the_repositories_write_it() {
+        for command in ["bash scripts/dev/t", "scripts/dev/t", "./scripts/dev/t"] {
+            assert!(BUILD_TOOLS.contains(&command), "{command}");
+        }
+    }
 }
