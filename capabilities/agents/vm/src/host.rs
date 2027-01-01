@@ -31,6 +31,8 @@ impl Output {
 }
 
 pub trait Host {
+    /// Memory of the server that a new VM could have, in bytes. `None` when it cannot be read.
+    fn free_memory(&mut self) -> Option<u64>;
     /// Runs `incus` with these arguments. More than `max` bytes of output are cut off.
     fn incus(&mut self, args: &[&str], max: u64) -> Result<Output, Error>;
     /// The same, with the output written to a file of the server. False when there was more than `max`.
@@ -77,7 +79,36 @@ fn copy(
     Ok(n)
 }
 
+/// `MemAvailable`, and what ZFS would give back of its cache: the kernel does not count that as available.
+fn available(meminfo: &str, arcstats: &str) -> Option<u64> {
+    let free: u64 = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let arc = |name: &str| {
+        arcstats.lines().find_map(|l| {
+            let mut words = l.split_whitespace();
+            (words.next() == Some(name)).then(|| words.nth(1)?.parse::<u64>().ok())?
+        })
+    };
+    let cache = arc("size")
+        .unwrap_or(0)
+        .saturating_sub(arc("c_min").unwrap_or(0));
+    Some(free * 1024 + cache)
+}
+
 impl Host for Incus {
+    fn free_memory(&mut self) -> Option<u64> {
+        let read = |path| std::fs::read_to_string(path).unwrap_or_default();
+        available(
+            &read("/proc/meminfo"),
+            &read("/proc/spl/kstat/zfs/arcstats"),
+        )
+    }
+
     fn incus(&mut self, args: &[&str], max: u64) -> Result<Output, Error> {
         let mut child = self.spawn(args)?;
         let mut out = Vec::new();
@@ -111,5 +142,17 @@ impl Host for Incus {
             return Err(Error::Other("incus: the file could not be read".into()));
         }
         Ok(n <= max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn free_memory_counts_the_cache_of_zfs() {
+        let meminfo = "MemTotal: 100 kB\nMemAvailable:       10 kB\n";
+        assert_eq!(super::available(meminfo, ""), Some(10 * 1024));
+        let arc = "name type data\nc_min 4 1000\nsize 4 5000\n";
+        assert_eq!(super::available(meminfo, arc), Some(10 * 1024 + 4000));
+        assert_eq!(super::available("", arc), None);
     }
 }

@@ -1,11 +1,11 @@
 # Manifest of a capability package (docs/PLAN-capabilities-repo.md in hobnix/core). Design of this one: docs/PLAN-agents.md and ADR 0052 to
-# 0055 there. A TRIAL (hobnix/core#1374): it answers `status` and checks that GitHub is reachable. It runs no task.
+# 0055 there.
 name = "agents"
-version = "0.1.2"
+version = "0.2.0"
 kind = "capability"
 type = "feature"
-title = "Hobnix Agents: will have Claude Code work on GitHub issues in its own VM (not running yet)"
-title_de = "Hobnix Agents: soll Claude Code in einer eigenen VM an GitHub-Issues arbeiten lassen (läuft noch nicht)"
+title = "Hobnix Agents: Claude Code works on GitHub issues, each in its own VM"
+title_de = "Hobnix Agents: Claude Code arbeitet an GitHub-Issues, jedes in einer eigenen VM"
 requires_core = ">=12"   # 12 = package secrets (ADR 0057); the 0.15 SDK is a build input only
 audience = "generic"
 protocol = [1]
@@ -26,6 +26,27 @@ kind = "pr-opened"
 level = "info"
 label = "An agent opened a pull request"
 meaning = "a pull request waits for a person (subject: the task)"
+retention = "audit"
+
+[[events]]
+kind = "task-claimed"
+level = "info"
+label = "An agent took an issue"
+meaning = "the task is recorded and the issue is marked agent:working (subject: the task)"
+retention = "audit"
+
+[[events]]
+kind = "task-started"
+level = "info"
+label = "An agent started to work"
+meaning = "the task VM runs (subject: the task)"
+retention = "audit"
+
+[[events]]
+kind = "task-done"
+level = "info"
+label = "An agent's task is done"
+meaning = "a person merged its pull request (subject: the task)"
 retention = "audit"
 
 [[events]]
@@ -52,7 +73,7 @@ label = "GitHub App private key"
 # commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).
 [[binary]]
 path = "bin/agents"
-sha256 = "72995bf41da578e034053c00acd5d57c16a35bf52f4fa2679b45dd461c01a6fe"
+sha256 = "6ee69c867988ecdb8c9ddc3752aad300d0486c412e56d1a6d3b5aa63fed10571"
 bin = "agents"
 target = "x86_64-unknown-linux-musl"
 
@@ -92,6 +113,7 @@ patterns = ['^tick$']
 [[web.changes]]
 fixed = ['^settings$']
 opts = [
+  { flag = "--automatic", pattern = '^(on|off)?$' },
   { flag = "--app-id", pattern = '^[0-9]{0,18}$' },
   { flag = "--installation-id", pattern = '^[0-9]{0,18}$' },
   { flag = "--owners", pattern = '^[0-9, ]{0,200}$' },
@@ -104,7 +126,7 @@ opts = [
 
 [web.page]
 title = "Agents"
-sub = "No timer yet: a task moves on when you start a tick."
+sub = "With automatic runs on, every task is looked at every two minutes. Else it moves on when you run a tick."
 icon = "robot"
 group = "system"
 
@@ -177,6 +199,20 @@ type = "kv"
 title = "Settings"
 read = "settings"
 pairs = true
+
+[[web.page.blocks]]
+type = "form"
+title = "Automatic runs"
+submit = "Change"
+plan = ["ext/agents", "settings", "--automatic", "{automatic}"]
+planTitle = "Turn automatic runs {automatic}"
+
+[[web.page.blocks.fields]]
+key = "automatic"
+label = "A run every two minutes"
+type = "select"
+options = ["on", "off"]
+hint = "On: issues marked for the agents are taken up and worked on without you, and spend the usage of your Claude account."
 
 [[web.page.blocks]]
 type = "form"
@@ -321,4 +357,4 @@ run = "plan/tick.sh"
 confirm = "none"
 
 [meta]
-changes = "agents: the page buttons work again"
+changes = "agents: a task may type the test runner as the repository writes it; agents: runs by itself every two minutes when turned on"

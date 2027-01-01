@@ -1028,6 +1028,60 @@ impl Store {
         })
     }
 
+    fn set_meta(&self, key: &str, value: Option<&str>) -> Result<(), Error> {
+        match value {
+            Some(value) => self.db.execute(
+                "INSERT INTO meta VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2",
+                [key, value],
+            )?,
+            None => self.db.execute("DELETE FROM meta WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
+    pub(crate) fn sign_in_needed(&self) -> Result<bool, Error> {
+        Ok(self.meta("sign_in")?.is_some())
+    }
+
+    /// When the sign-in was last checked, and since when that check fails.
+    pub(crate) fn set_checked(&self, now: i64, ok: bool) -> Result<(), Error> {
+        let now = now.to_string();
+        self.set_meta("checked_at", Some(&now))?;
+        self.set_meta("check_failed_at", (!ok).then_some(now.as_str()))
+    }
+
+    pub(crate) fn checked_at(&self) -> Result<Option<i64>, Error> {
+        Ok(self.meta("checked_at")?.and_then(|v| v.parse().ok()))
+    }
+
+    pub(crate) fn check_failed_at(&self) -> Result<Option<i64>, Error> {
+        Ok(self.meta("check_failed_at")?.and_then(|v| v.parse().ok()))
+    }
+
+    /// The issues with the mark that the last look did not take, and why.
+    pub fn set_skipped(&self, lines: &[String]) -> Result<(), Error> {
+        let text = lines.join("; ");
+        self.set_meta("skipped", (!text.is_empty()).then_some(text.as_str()))
+    }
+
+    pub fn skipped(&self) -> Result<Option<String>, Error> {
+        self.meta("skipped")
+    }
+
+    /// What failed at the last run and is tried again.
+    pub fn set_problems(&self, lines: &[String]) -> Result<(), Error> {
+        let text = lines.join("; ");
+        self.set_meta("problems", (!text.is_empty()).then_some(text.as_str()))
+    }
+
+    pub fn problems(&self) -> Result<Option<String>, Error> {
+        self.meta("problems")
+    }
+
+    pub fn last_run(&self) -> Result<Option<i64>, Error> {
+        Ok(self.meta("as_of")?.and_then(|v| v.parse().ok()))
+    }
+
     pub(crate) fn set_sign_in_needed(&self, needed: bool) -> Result<(), Error> {
         if needed {
             self.db

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use agents_forge::Forge as _;
 use agents_github::{Config as GitHubConfig, GitHub};
 use agents_orchestration::{Settings as Limits, Store, tick};
 use agents_vm::{Config as VmConfig, Incus, Network, VmRuntime};
@@ -17,8 +18,11 @@ pub const STATE: &str = "/var/lib/hs/agents";
 const GIT_DIR: &str = "/var/lib/hs-agents-git";
 const NOBODY: (u32, u32) = (65534, 65534);
 const PROXY_IMAGE: &str = "images:debian/13";
-const BUILD_TOOLS: [&str; 9] = [
+// A rule matches the start of a command as it is typed, so the test runner is listed in each way a repository's documents write it.
+const BUILD_TOOLS: [&str; 11] = [
     "bash scripts/dev/t",
+    "scripts/dev/t",
+    "./scripts/dev/t",
     "bash -n",
     "shellcheck",
     "shfmt",
@@ -42,6 +46,7 @@ fn runtime(settings: &Settings) -> Result<VmRuntime<Incus>, String> {
         cpus: 4,
         memory: format!("{}GiB", settings.memory),
         disk: "80GiB".into(),
+        pool: settings.pool.clone(),
         uid: 1000,
         gid: 1000,
         home: "/home/agent".into(),
@@ -114,8 +119,14 @@ fn notify(ctx: &dyn Ctx, store: &Store) -> Result<(), String> {
     Ok(())
 }
 
-/// One tick. Nothing set, or no key yet, is not a failure: it says so and does nothing.
-pub fn run_tick(ctx: &dyn Ctx, settings: &Settings, now: i64) -> Result<Value, String> {
+/// One tick. Nothing set, or no key yet, is not a failure: it says so and does nothing. `by_timer`: nobody asked for this run, so
+/// the sign-in is only checked when a task needs it.
+pub fn run_tick(
+    ctx: &dyn Ctx,
+    settings: &Settings,
+    now: i64,
+    by_timer: bool,
+) -> Result<Value, String> {
     if let missing @ [_, ..] = settings.missing().as_slice() {
         return Ok(json!({"state": "not-configured", "missing": missing.join(",")}));
     }
@@ -142,14 +153,33 @@ pub fn run_tick(ctx: &dyn Ctx, settings: &Settings, now: i64) -> Result<Value, S
     let mut store = Store::open(Path::new(crate::tasks::STORE)).map_err(|e| e.to_string())?;
     let limits = Limits {
         max_active: settings.slots,
+        eager: !by_timer,
         ..Limits::default()
     };
     let report =
         tick(&mut store, &mut runtime, &mut forge, &limits, now).map_err(|e| e.to_string())?;
+    if !report.busy {
+        store
+            .set_skipped(&forge.skipped())
+            .and_then(|()| store.set_problems(&report.errors))
+            .map_err(|e| e.to_string())?;
+    }
     notify(ctx, &store)?;
     Ok(json!({
         "state": if report.busy { "busy" } else { "ran" },
         "tasks": report.tasks,
         "errors": report.errors.join("; "),
     }))
+}
+
+#[cfg(test)]
+mod build_tools_tests {
+    use super::BUILD_TOOLS;
+
+    #[test]
+    fn the_test_runner_may_be_typed_as_the_repositories_write_it() {
+        for command in ["bash scripts/dev/t", "scripts/dev/t", "./scripts/dev/t"] {
+            assert!(BUILD_TOOLS.contains(&command), "{command}");
+        }
+    }
 }

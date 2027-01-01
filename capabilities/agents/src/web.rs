@@ -3,7 +3,8 @@
 use crate::settings::Settings;
 
 /// The options of `settings` on the page. An empty value keeps the setting: a form cannot show the current values in its fields.
-const OPTIONS: [&str; 8] = [
+const OPTIONS: [&str; 9] = [
+    "automatic",
     "app-id",
     "installation-id",
     "owners",

@@ -6,7 +6,11 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const KEYS: [&str; 11] = [
+/// Present while the agents run by themselves: the timer's unit starts nothing without it (module.nix).
+const MARKER: &str = "automatic";
+
+pub const KEYS: [&str; 12] = [
+    "automatic",
     "app-id",
     "installation-id",
     "owners",
@@ -40,6 +44,8 @@ pub struct Settings {
     pub memory: u32,
     pub model: String,
     pub effort: String,
+    /// A run every two minutes, by the package's timer.
+    pub automatic: bool,
 }
 
 impl Default for Settings {
@@ -52,10 +58,11 @@ impl Default for Settings {
             base_branch: "develop".into(),
             uplink: String::new(),
             pool: String::new(),
-            slots: 2,
+            slots: 1,
             memory: 8,
             model: String::new(),
             effort: String::new(),
+            automatic: false,
         }
     }
 }
@@ -105,11 +112,29 @@ impl Settings {
             .open(&new)
             .and_then(|mut f| f.write_all(&text).and_then(|()| f.sync_all()))
             .and_then(|()| std::fs::rename(&new, path))
+            .and_then(|()| {
+                let marker = path.with_file_name(MARKER);
+                if self.automatic {
+                    std::fs::write(marker, "")
+                } else {
+                    match std::fs::remove_file(marker) {
+                        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                        _ => Ok(()),
+                    }
+                }
+            })
             .map_err(|e| format!("settings: {e}"))
     }
 
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
         match key {
+            "automatic" => {
+                self.automatic = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("automatic: on or off".into()),
+                };
+            }
             "app-id" => self.app_id = number(value)?,
             "installation-id" => self.installation_id = number(value)?,
             "owners" => self.owners = list(value).map(number).collect::<Result<_, _>>()?,
@@ -164,6 +189,7 @@ impl Settings {
             "memory": self.memory.to_string(),
             "model": text(self.model.clone()),
             "effort": text(self.effort.clone()),
+            "automatic": if self.automatic { "on" } else { "off" },
         })
     }
 
@@ -186,6 +212,23 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_by_itself_is_off_until_it_is_turned_on_and_leaves_a_marker() {
+        let dir = std::env::temp_dir().join(format!("agents-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let path = dir.join("settings.json");
+        let mut s = Settings::default();
+        assert!(!s.automatic && s.set("automatic", "yes").is_err());
+        s.set("automatic", "on").expect("on");
+        s.save(&path).expect("saved");
+        assert!(dir.join(super::MARKER).exists());
+        s.set("automatic", "off").expect("off");
+        s.save(&path).expect("saved");
+        s.save(&path).expect("again");
+        assert!(!dir.join(super::MARKER).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn set_checks_and_the_file_keeps() {

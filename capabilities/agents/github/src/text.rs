@@ -61,6 +61,28 @@ pub(crate) fn section<'a>(body: &'a str, name: &str) -> &'a str {
     rest.find("\n**").map_or(rest, |end| &rest[..end]).trim()
 }
 
+/// The body of a pull request, with one section "Hardware test": the session's own when it wrote one, with the steps of the
+/// issue put at its top.
+pub(crate) fn pr_body(written: &str, issue: u64, steps: &str) -> String {
+    let heading = written
+        .lines()
+        .find(|l| l.trim().eq_ignore_ascii_case("## Hardware test"));
+    match heading {
+        Some(heading) => {
+            let body = if steps.is_empty() || written.contains(steps) {
+                written.to_string()
+            } else {
+                written.replacen(heading, &format!("{heading}\n\n{steps}"), 1)
+            };
+            format!("{body}\n\nCloses #{issue}")
+        }
+        None => {
+            let steps = if steps.is_empty() { "none" } else { steps };
+            format!("{written}\n\nCloses #{issue}\n\n## Hardware test\n\n{steps}")
+        }
+    }
+}
+
 /// The numbers of `Depends on: #1, #2`.
 pub(crate) fn dependencies(body: &str) -> Vec<u64> {
     body.lines()
@@ -150,6 +172,22 @@ mod tests {
         assert_eq!(scope(BODY), vec!["rust/", "docs/a.md"]);
         assert_eq!(section(BODY, "Hardware test"), "- [ ] run it");
         assert!(dependencies("Depends on: none").is_empty());
+    }
+
+    #[test]
+    fn a_pull_request_has_one_hardware_test_section() {
+        let count = |b: &str| b.matches("## Hardware test").count();
+        let none = pr_body("text", 5, "");
+        assert!(
+            none.ends_with("Closes #5\n\n## Hardware test\n\nnone"),
+            "{none}"
+        );
+        let written = "text\n\n## Hardware test\n- [metal] look";
+        let own = pr_body(written, 5, "");
+        assert!(count(&own) == 1 && !own.contains("none"), "{own}");
+        let both = pr_body(written, 5, "- [ ] run it");
+        assert!(count(&both) == 1, "{both}");
+        assert!(both.contains("- [ ] run it") && both.contains("- [metal] look"));
     }
 
     #[test]

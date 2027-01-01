@@ -57,6 +57,7 @@ pub struct Config {
 pub struct GitHub {
     config: Config,
     api: Api,
+    skipped: Vec<String>,
 }
 
 fn text(value: &Value) -> &str {
@@ -110,7 +111,11 @@ impl GitHub {
             key_pem,
             config.state_dir.join("github.json"),
         )?;
-        Ok(Self { config, api })
+        Ok(Self {
+            config,
+            api,
+            skipped: Vec::new(),
+        })
     }
 
     fn repository(&self, id: &IssueId) -> Result<String, Error> {
@@ -275,8 +280,13 @@ impl Forge for GitHub {
         self.api.token().map(|_| ())
     }
 
+    fn skipped(&self) -> Vec<String> {
+        self.skipped.clone()
+    }
+
     fn eligible_issues(&mut self) -> Result<Vec<Issue>, Error> {
         let mut found = Vec::new();
+        self.skipped.clear();
         for repository in self.config.repositories.clone() {
             let listed = self.api.list(
                 &format!("/repos/{repository}/issues?state=open&labels={READY}"),
@@ -287,10 +297,13 @@ impl Forge for GitHub {
                 let assigned = issue["assignees"]
                     .as_array()
                     .is_some_and(|a| a.iter().any(|u| self.owner(u)));
-                if !issue["pull_request"].is_null()
-                    || !assigned
-                    || NOT_WORK.iter().any(|l| labels.contains(l))
-                {
+                if !issue["pull_request"].is_null() || NOT_WORK.iter().any(|l| labels.contains(l)) {
+                    continue;
+                }
+                let name = format!("{repository}#{}", number(&issue["number"]));
+                if !assigned {
+                    self.skipped
+                        .push(format!("{name}: assign it to a user id of `owners`"));
                     continue;
                 }
                 let id = IssueId {
@@ -300,10 +313,20 @@ impl Forge for GitHub {
                 };
                 let body = text(&issue["body"]).to_string();
                 let Some(mark) = self.marked_at(&id)? else {
+                    self.skipped.push(format!(
+                        "{name}: the label agent:ready was not set by an owner"
+                    ));
                     continue;
                 };
-                if self.edited_after(&id, mark)? || !self.open_dependencies(&id, &body)?.is_empty()
-                {
+                if self.edited_after(&id, mark)? {
+                    self.skipped.push(format!(
+                        "{name}: edited after it was marked; remove the label and set it again"
+                    ));
+                    continue;
+                }
+                if !self.open_dependencies(&id, &body)?.is_empty() {
+                    self.skipped
+                        .push(format!("{name}: waits for an issue it depends on"));
                     continue;
                 }
                 let priority =
@@ -493,16 +516,10 @@ impl Forge for GitHub {
             None => {
                 let issue = self.api.get(&format!("{repo}/issues/{}", id.number))?;
                 let steps = text::section(text(&issue["body"]), "Hardware test").to_string();
-                let steps = if steps.is_empty() {
-                    "none".to_string()
-                } else {
-                    steps
-                };
-                let body = format!(
-                    "{}\n\nCloses #{}\n\n## Hardware test\n\n{}",
-                    harmless(&pr.body, 60_000),
+                let body = text::pr_body(
+                    &harmless(&pr.body, 60_000),
                     id.number,
-                    harmless(&steps, 4000)
+                    &harmless(&steps, 4000),
                 );
                 self.api.post(
                     &format!("{repo}/pulls"),
