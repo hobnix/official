@@ -31,7 +31,7 @@ audience = "generic"
 version = "0.1.2"
 kind = "capability"
 path = "capabilities/agents"
-title = "Hobnix Agents: will have Claude Code work on GitHub issues in its own VM (not running yet)"
+title = "Hobnix Agents: Claude Code works on GitHub issues, each in its own VM"
 requires_core = ">=12"
 audience = "generic"
 
