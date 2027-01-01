@@ -28,7 +28,7 @@ requires_core = ">=1"
 audience = "generic"
 
 [package.agents]
-version = "0.1.1"
+version = "0.1.2"
 kind = "capability"
 path = "capabilities/agents"
 title = "Hobnix Agents: will have Claude Code work on GitHub issues in its own VM (not running yet)"
