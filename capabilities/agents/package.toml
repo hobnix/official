@@ -1,7 +1,7 @@
 # Manifest of a capability package (docs/PLAN-capabilities-repo.md in hobnix/core). Design of this one: docs/PLAN-agents.md and ADR 0052 to
 # 0055 there. A TRIAL (hobnix/core#1374): it answers `status` and checks that GitHub is reachable. It runs no task.
 name = "agents"
-version = "0.1.0"
+version = "0.1.1"
 kind = "capability"
 type = "feature"
 title = "Hobnix Agents: will have Claude Code work on GitHub issues in its own VM (not running yet)"
@@ -52,7 +52,7 @@ label = "GitHub App private key"
 # commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).
 [[binary]]
 path = "bin/agents"
-sha256 = "dec9e676505d00ae83332fcf713cdf0b6de21c42054df5105b4dd1d9d06f7927"
+sha256 = "72995bf41da578e034053c00acd5d57c16a35bf52f4fa2679b45dd461c01a6fe"
 bin = "agents"
 target = "x86_64-unknown-linux-musl"
 
@@ -112,26 +112,22 @@ group = "system"
 label = "Run a tick"
 icon = "play"
 primary = true
-plan = ["ext/agents", "tick"]
-planTitle = "Run one tick"
+action = "agents tick"
 
 [[web.page.actions]]
 label = "Set up network"
 icon = "network"
-plan = ["ext/agents", "setup"]
-planTitle = "Make the closed network"
+action = "agents setup"
 
 [[web.page.actions]]
 label = "Build image"
 icon = "package"
-plan = ["ext/agents", "image"]
-planTitle = "Build the image of the task VMs"
+action = "agents image"
 
 [[web.page.actions]]
 label = "Sign in"
 icon = "key"
-plan = ["ext/agents", "signin"]
-planTitle = "Start the sign-in VM"
+action = "agents signin"
 
 [[web.page.blocks]]
 type = "kv"
@@ -248,3 +244,72 @@ key = "value"
 label = "Private key (the whole .pem file)"
 type = "secret"
 secret = "app-key"
+
+# The long steps of the page run as jobs (ADR 0045; hobnix/core#1983): the core gives the program the words after the package name.
+
+[[operation]]
+name = "agents setup"
+summary = "Make the closed network of the task VMs"
+summary_de = "Das abgeschottete Netz der Aufgaben-VMs anlegen"
+kind = "change"
+role = "admin"
+callers = ["cli", "web"]
+run = "bin/agents"
+danger = "normal"
+cancel = "now"
+time_rule = { limit = 900 }
+after_interrupt = "safe-to-repeat"
+[operation.plan]
+run = "plan/setup.sh"
+confirm = "none"
+
+[[operation]]
+name = "agents image"
+summary = "Build the image of the task VMs"
+summary_de = "Das Abbild der Aufgaben-VMs bauen"
+kind = "change"
+role = "admin"
+callers = ["cli", "web"]
+run = "bin/agents"
+danger = "normal"
+cancel = "now"
+time_rule = { limit = 3600 }
+after_interrupt = "safe-to-repeat"
+[operation.plan]
+run = "plan/image.sh"
+confirm = "none"
+
+[[operation]]
+name = "agents signin"
+summary = "Start the sign-in VM"
+summary_de = "Die Anmelde-VM starten"
+kind = "change"
+role = "admin"
+callers = ["cli", "web"]
+run = "bin/agents"
+danger = "normal"
+cancel = "now"
+time_rule = { limit = 900 }
+after_interrupt = "safe-to-repeat"
+[operation.plan]
+run = "plan/signin.sh"
+confirm = "none"
+
+[[operation]]
+name = "agents tick"
+summary = "Look at every task once"
+summary_de = "Jede Aufgabe einmal ansehen"
+kind = "change"
+role = "admin"
+callers = ["cli", "web"]
+run = "bin/agents"
+danger = "normal"
+cancel = "now"
+time_rule = { limit = 3600 }
+after_interrupt = "safe-to-repeat"
+[operation.plan]
+run = "plan/tick.sh"
+confirm = "none"
+
+[meta]
+changes = "agents: free UID 1000 before the task user is made; agents: setup, image, sign-in and a run are background jobs"

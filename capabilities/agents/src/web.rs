@@ -14,15 +14,8 @@ const OPTIONS: [&str; 8] = [
     "memory",
 ];
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Change {
-    /// The filled fields, as key and value.
-    Settings(Vec<(String, String)>),
-    Setup,
-    Image,
-    SignIn,
-    Tick,
-}
+/// The filled fields of the settings form, as key and value.
+pub type Values = Vec<(String, String)>;
 
 /// One line: a key and its value.
 pub type Row = [String; 2];
@@ -35,34 +28,16 @@ pub fn refused(reason: impl Into<String>) -> Vec<Row> {
     vec![row("status", "refused"), row("reason", reason)]
 }
 
-/// The words after `plan` or `start`, checked against the settings as they are. The error is the reason of the refusal.
-pub fn change(what: &str, rest: &[String], settings: &Settings) -> Result<Change, String> {
-    if what == "settings" {
-        return new_values(rest, settings);
+/// The words after `plan` or `start`, checked against the settings as they are. The error is the reason of the refusal. The other steps of
+/// the page are operations of package.toml, which run as jobs.
+pub fn change(what: &str, rest: &[String], settings: &Settings) -> Result<Values, String> {
+    if what != "settings" {
+        return Err(format!("not a change: {what}"));
     }
-    if !rest.is_empty() {
-        return Err(format!("{what} takes no options"));
-    }
-    let change = match what {
-        "setup" => Change::Setup,
-        "image" => Change::Image,
-        "signin" => Change::SignIn,
-        "tick" => Change::Tick,
-        _ => return Err(format!("not a change: {what}")),
-    };
-    let missing: Vec<&str> = settings
-        .missing()
-        .into_iter()
-        .filter(|key| change == Change::Tick || matches!(*key, "uplink" | "pool"))
-        .collect();
-    if missing.is_empty() {
-        Ok(change)
-    } else {
-        Err(format!("Set this first: {}", missing.join(", ")))
-    }
+    new_values(rest, settings)
 }
 
-fn new_values(rest: &[String], settings: &Settings) -> Result<Change, String> {
+fn new_values(rest: &[String], settings: &Settings) -> Result<Values, String> {
     let mut tried = settings.clone();
     let mut filled = Vec::new();
     let mut words = rest.iter();
@@ -80,62 +55,21 @@ fn new_values(rest: &[String], settings: &Settings) -> Result<Change, String> {
     if filled.is_empty() {
         return Err("Nothing to change: fill in at least one field.".into());
     }
-    Ok(Change::Settings(filled))
+    Ok(filled)
 }
 
 /// What the plan dialog shows.
-pub fn plan(change: &Change, settings: &Settings) -> Vec<Row> {
-    let mut rows = vec![row("status", "ok")];
-    let mut long = "yes";
-    match change {
-        Change::Settings(values) => {
-            long = "no";
-            rows.push(row("heading", "Change the settings of the agents"));
-            let now = settings.shown();
-            for (key, value) in values {
-                let old = now[key.as_str()].as_str().unwrap_or("-");
-                rows.push(row("step", format!("{key}: {old} -> {value}")));
-            }
-        }
-        Change::Setup => rows.extend([
-            row("heading", "Make the closed network of the task VMs"),
-            row(
-                "step",
-                "a network of its own, its rules, a volume for the Claude sign-in and a proxy",
-            ),
-            row("note", "Safe to run again."),
-        ]),
-        Change::Image => rows.extend([
-            row("heading", "Build the image of the task VMs"),
-            row(
-                "step",
-                "a VM is made, the tools and Claude Code are installed in it, and it is saved",
-            ),
-            row("warn", "This takes a long time and needs the internet."),
-        ]),
-        Change::SignIn => rows.extend([
-            row("heading", "Start the sign-in VM"),
-            row("step", "a small VM in which you sign in to Claude"),
-            row("note", "Then run these two commands on the server:"),
-            row(
-                "command",
-                "sudo incus exec agent-signin --user 1000 --group 1000 -t -- agents-login",
-            ),
-            row("command", "sudo incus stop agent-signin"),
-        ]),
-        Change::Tick => rows.extend([
-            row("heading", "Look at every task once"),
-            row(
-                "step",
-                "issues marked agent:ready are taken up and each task takes its next step",
-            ),
-            row(
-                "warn",
-                "A running task spends the usage of your Claude account.",
-            ),
-        ]),
+pub fn plan(values: &Values, settings: &Settings) -> Vec<Row> {
+    let mut rows = vec![
+        row("status", "ok"),
+        row("heading", "Change the settings of the agents"),
+    ];
+    let now = settings.shown();
+    for (key, value) in values {
+        let old = now[key.as_str()].as_str().unwrap_or("-");
+        rows.push(row("step", format!("{key}: {old} -> {value}")));
     }
-    rows.push(row("long", long));
+    rows.push(row("long", "no"));
     rows
 }
 
@@ -156,10 +90,7 @@ mod tests {
         let settings = Settings::default();
         let form = words(&["--app-id", "7", "--installation-id", "", "--pool", ""]);
         let change = change("settings", &form, &settings).expect("allowed");
-        assert_eq!(
-            change,
-            Change::Settings(vec![("app-id".into(), "7".into())])
-        );
+        assert_eq!(change, vec![("app-id".to_string(), "7".to_string())]);
         let rows = plan(&change, &settings);
         assert!(has(&rows, "step", "app-id: - -> 7"));
         assert!(has(&rows, "long", "no"));
@@ -179,18 +110,10 @@ mod tests {
     }
 
     #[test]
-    fn a_step_is_refused_until_its_settings_are_there() {
-        let mut settings = Settings::default();
-        let reason = change("setup", &[], &settings).expect_err("refused");
-        assert_eq!(reason, "Set this first: uplink, pool");
-        settings.set("uplink", "br0").expect("set");
-        settings.set("pool", "apps").expect("set");
-        for what in ["setup", "image", "signin"] {
-            assert!(change(what, &[], &settings).is_ok(), "{what}");
+    fn only_the_settings_are_a_change_of_this_path() {
+        let settings = Settings::default();
+        for what in ["setup", "image", "signin", "tick", "remove"] {
+            assert!(change(what, &[], &settings).is_err(), "{what}");
         }
-        let reason = change("tick", &[], &settings).expect_err("refused");
-        assert!(reason.contains("app-id"), "{reason}");
-        assert!(change("setup", &words(&["x"]), &settings).is_err());
-        assert!(change("remove", &[], &settings).is_err());
     }
 }
