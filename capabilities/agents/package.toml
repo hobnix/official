@@ -108,26 +108,35 @@ sub = "No timer yet: a task moves on when you start a tick."
 icon = "robot"
 group = "system"
 
-[[web.page.actions]]
+# the buttons of the page header: `action` (a job) is known to [[web.actions]] only, not to [[web.page.actions]]
+[[web.actions]]
+id = "tick"
 label = "Run a tick"
 icon = "play"
-primary = true
 action = "agents tick"
+main = true
+role = "admin"
 
-[[web.page.actions]]
+[[web.actions]]
+id = "setup"
 label = "Set up network"
 icon = "network"
 action = "agents setup"
+role = "admin"
 
-[[web.page.actions]]
+[[web.actions]]
+id = "image"
 label = "Build image"
 icon = "package"
 action = "agents image"
+role = "admin"
 
-[[web.page.actions]]
+[[web.actions]]
+id = "signin"
 label = "Sign in"
 icon = "key"
 action = "agents signin"
+role = "admin"
 
 [[web.page.blocks]]
 type = "kv"
