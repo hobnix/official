@@ -129,6 +129,10 @@ pub trait Forge {
     /// Can the forge be reached with its credential? While not, nothing is claimed (ADR 0052 A11).
     fn ready(&mut self) -> Result<(), Error>;
     fn eligible_issues(&mut self) -> Result<Vec<Issue>, Error>;
+    /// The marked issues that the last `eligible_issues` did not take, each as `owner/name#number: why`.
+    fn skipped(&self) -> Vec<String> {
+        Vec::new()
+    }
     fn issue(&mut self, id: &IssueId) -> Result<IssueState, Error>;
     fn claim(&mut self, id: &IssueId, task: i64) -> Result<(), Error>;
     fn set_state_label(&mut self, id: &IssueId, label: Label) -> Result<(), Error>;

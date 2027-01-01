@@ -1,6 +1,6 @@
 # Set up Hobnix Agents
 
-Hobnix Agents will have Claude Code work on GitHub issues, each task in a virtual machine of its own, and open a pull request that you review and merge. **It does not work on issues yet:** this guide covers what can be set up today.
+Hobnix Agents has Claude Code work on GitHub issues, each task in a virtual machine of its own, and opens a pull request that you review and merge.
 
 Not tested on hardware yet.
 
@@ -11,7 +11,7 @@ Not tested on hardware yet.
 - a rule on each repository that only a person merges into the base branch: set it before any key goes on the server
 
 ## Use the web page
-The page **System > Agents** does the steps below: **Change settings**, **GitHub App private key**, **Set up network**, **Build image**, **Sign in** and **Run a tick**. Each change shows its plan first. Setting up the network, building the image, starting the sign-in VM and a run are background jobs: follow them on the Tasks tab, where a failure says why. The sign-in itself needs the server's terminal. Not tested on hardware yet.
+The page **System > Agents** does the steps below: **Change settings**, **GitHub App private key**, **Set up network**, **Build image**, **Sign in** and **Run a tick**, plus the form **Automatic runs**. Each change shows its plan first. Setting up the network, building the image, starting the sign-in VM and a run are background jobs: follow them on the Tasks tab, where a failure says why. The sign-in itself needs the server's terminal. Not tested on hardware yet.
 
 ## Set the values
 Run each command with your own value.
@@ -43,11 +43,13 @@ sudo hs ext agents set pool <pool>
 `uplink` is the bridge of your network that has internet access. Only the marks, answers and reviews of the users in `owners` count.
 
 ## Fit the server's memory
-Each running task takes a VM with 8 GiB of memory, and two tasks can run at once. With little free memory, run one task at a time:
+Each running task takes a VM with 8 GiB of memory. One task runs at a time. With room for a second one, allow two:
 
 ```bash
-sudo hs ext agents set slots 1
+sudo hs ext agents set slots 2
 ```
+
+No task VM is started unless the server has its memory free and 2 GiB beside it, and the storage pool 20 GiB. Until then the task waits, and the page names the reason under `problems`.
 
 A task VM can also get less memory, from 4 GiB up. Whether that is enough depends on what a task builds.
 
@@ -95,8 +97,22 @@ Claude Code shows a link: open it in your browser, sign in, and paste the code b
 sudo incus stop agent-signin
 ```
 
-## What is still missing
-- a timer: nothing runs by itself
+## Let it run by itself
+A run takes up an issue when it is labelled `agent:ready` by a user in `owners` **and** assigned to one of them. An issue with the label that is not taken is named on the page under `not-taken`, with the reason.
+
+With automatic runs on, a run happens every two minutes:
+
+```bash
+sudo hs ext agents set automatic on
+```
+
+The page shows `last-run`. A run of the timer is not a job. What happens to a task is an event: an issue taken, work started, a question, a pull request, done or failed. To turn the runs off again:
+
+```bash
+sudo hs ext agents set automatic off
+```
+
+A run that is already under way finishes. A task that runs goes on in its VM until you pause or cancel it. Not tested on hardware yet.
 
 ## Know the risks
 - A task spends the usage of your Claude account. Use your own account only.

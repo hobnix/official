@@ -1,4 +1,4 @@
-//! `hs ext agents`: what the agents do, what a person asks of them and the tick (hobnix/core#1378). No timer runs the tick yet.
+//! `hs ext agents`: what the agents do, what a person asks of them and the tick (hobnix/core#1378). The package's timer runs `tick auto` (module.nix).
 //! The commands and the rows of commands.tsv come from the attributes below; `--commands-tsv` prints the rows.
 
 mod github;
@@ -23,6 +23,12 @@ struct TaskArgs {
 }
 
 #[derive(Args)]
+struct TickArgs {
+    /// `auto`: the run of the timer, which does nothing while `automatic` is off
+    rest: Vec<String>,
+}
+
+#[derive(Args)]
 struct RenameArgs {
     /// the number of the worker, as `workers` shows it
     worker: u32,
@@ -32,7 +38,7 @@ struct RenameArgs {
 
 #[derive(Args)]
 struct SetArgs {
-    /// app-id, installation-id, owners, repositories, base-branch, uplink, pool, slots, memory, model or effort
+    /// automatic, app-id, installation-id, owners, repositories, base-branch, uplink, pool, slots, memory, model or effort
     key: String,
     /// the value; lists are separated by commas
     value: String,
@@ -115,8 +121,17 @@ fn signin(_ctx: &dyn Ctx) -> Result<Success, Failure> {
     help = "look at every task once and take the next step",
     help_de = "sieht jede Aufgabe einmal an und macht den nächsten Schritt"
 )]
-fn run_tick(ctx: &dyn Ctx) -> Result<Success, Failure> {
-    run::run_tick(ctx, &settings()?, now()?)
+fn run_tick(ctx: &dyn Ctx, args: TickArgs) -> Result<Success, Failure> {
+    let by_timer = match args.rest.as_slice() {
+        [] => false,
+        [word] if word == "auto" => true,
+        _ => return Err(Failure::bad_request("tick takes no word, or `auto`")),
+    };
+    let settings = settings()?;
+    if by_timer && !settings.automatic {
+        return Ok(Success::data(json!({"state": "off"})));
+    }
+    run::run_tick(ctx, &settings, now()?, by_timer)
         .map(Success::data)
         .map_err(Failure::failed)
 }
@@ -145,7 +160,11 @@ fn read(data: Result<Value, String>) -> Result<Success, Failure> {
     sys = "the state of the agents, as key and value"
 )]
 fn status(_ctx: &dyn Ctx) -> Result<Success, Failure> {
-    read(tasks::status(store()?.as_ref(), env!("CARGO_PKG_VERSION")))
+    read(tasks::status(
+        store()?.as_ref(),
+        env!("CARGO_PKG_VERSION"),
+        settings()?.automatic,
+    ))
 }
 
 #[command(

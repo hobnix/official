@@ -39,6 +39,11 @@ const MAX_END: u64 = 1 << 20;
 const MAX_FILE: u64 = 64 * 1024;
 /// A session that fails this often in a row is given up: the orchestrator starts a new one.
 const MAX_FAILURES: u32 = 2;
+/// How long a VM gets to shut down before it is switched off.
+const STOP_SECONDS: &str = "90";
+/// What stays free on the server beside a new task VM (ADR 0055 V3).
+const MEMORY_RESERVE_GIB: u64 = 2;
+const DISK_RESERVE_GIB: u64 = 20;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -50,6 +55,8 @@ pub struct Config {
     pub cpus: u32,
     pub memory: String,
     pub disk: String,
+    /// The storage pool of the task VMs, asked for its free space.
+    pub pool: String,
     /// The unprivileged user of the VM that Claude runs as.
     pub uid: u32,
     pub gid: u32,
@@ -144,6 +151,43 @@ impl<H: Host> VmRuntime<H> {
                     Vm::Stopped
                 }
             }))
+    }
+
+    /// V3: no task VM is started when the server cannot give it its memory and keep a reserve, or its pool is nearly full. What
+    /// cannot be read does not hold a task back.
+    fn room_for(&mut self, vm: &str) -> Result<(), Error> {
+        if self.state(vm)? == Vm::Running {
+            return Ok(());
+        }
+        let wanted: u64 = self
+            .config
+            .memory
+            .trim_end_matches("GiB")
+            .parse()
+            .unwrap_or(0);
+        let needed = wanted + MEMORY_RESERVE_GIB;
+        if let Some(free) = self.host.free_memory().map(|bytes| bytes >> 30)
+            && free < needed
+        {
+            return Err(Error::Other(format!(
+                "not enough free memory for a task VM: {free} GiB free, {needed} GiB needed"
+            )));
+        }
+        let path = format!("/1.0/storage-pools/{}/resources", self.config.pool);
+        let answer = self.host.incus(&["query", &path], MAX_FILE)?;
+        let space: Value = serde_json::from_slice(&answer.out).unwrap_or(Value::Null);
+        if let (Some(total), Some(used)) = (
+            space["space"]["total"].as_u64(),
+            space["space"]["used"].as_u64(),
+        ) {
+            let free = total.saturating_sub(used) >> 30;
+            if free < DISK_RESERVE_GIB {
+                return Err(Error::Other(format!(
+                    "the storage pool is nearly full: {free} GiB free, {DISK_RESERVE_GIB} GiB needed"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Starts an existing VM and waits for its agent.
@@ -467,6 +511,7 @@ impl<H: Host> Runtime for VmRuntime<H> {
         record.branch = start.branch.clone();
         record.base = start.base.clone();
         record.save(&self.config.state_dir, &start.session_id)?;
+        self.room_for(&start.vm)?;
         self.create(&start.vm)?;
         // the unit may run, or have run, while the record does not know it yet
         if !self.active(&start.vm)? && self.size(&start.vm, EVENTS)? == 0 {
@@ -489,6 +534,7 @@ impl<H: Host> Runtime for VmRuntime<H> {
         if self.state(&vm)? == Vm::Missing {
             return Err(Error::Crashed("the VM is gone".into()));
         }
+        self.room_for(&vm)?;
         self.boot(&vm)?;
         if self.active(&vm)? {
             return Ok(());
@@ -634,7 +680,15 @@ impl<H: Host> Runtime for VmRuntime<H> {
 
     fn stop_vm(&mut self, vm: &str) -> Result<(), Error> {
         if self.state(plain(vm)?)? == Vm::Running {
-            self.run(&["stop", vm], MAX_FILE)?;
+            // a VM that just booted can miss the request to shut down and `incus stop` would wait for it (hobnix/core#2000)
+            let clean = self
+                .host
+                .incus(&["stop", vm, "--timeout", STOP_SECONDS], MAX_FILE)?;
+            if clean.code != 0 {
+                // what the guest has not written yet would be lost; a guest that does not answer has no say
+                let _ = self.exec(vm, true, &["sync"], MAX_FILE);
+                self.run(&["stop", vm, "--force"], MAX_FILE)?;
+            }
         }
         Ok(())
     }

@@ -29,6 +29,12 @@ pub struct Settings {
     pub check_in: i64,
     /// Active seconds after which a task stops and waits for a person.
     pub hard_stop: i64,
+    /// The sign-in is checked at every tick (a person's run). Else only when a task needs the answer: the check boots a VM.
+    pub eager: bool,
+    /// Not eager: seconds after which a running task has the sign-in checked again (ADR 0053 R4).
+    pub check_every: i64,
+    /// Not eager: seconds before a check that failed is made again.
+    pub retry_after: i64,
 }
 
 impl Default for Settings {
@@ -37,6 +43,9 @@ impl Default for Settings {
             max_active: 2,
             check_in: 30 * 60,
             hard_stop: 4 * 60 * 60,
+            eager: true,
+            check_every: 30 * 60,
+            retry_after: 10 * 60,
         }
     }
 }
@@ -95,8 +104,9 @@ struct Tick<'a> {
     forge: &'a mut dyn Forge,
     settings: &'a Settings,
     now: i64,
-    /// Both sides can be used: only then is anything claimed, started or resumed (A11).
-    ready: bool,
+    forge_ready: bool,
+    /// The answer of the runtime, once asked in this tick.
+    usable: Option<bool>,
     sign_in_needed: bool,
     report: TickReport,
 }
@@ -120,7 +130,8 @@ pub fn tick(
         forge,
         settings,
         now,
-        ready: false,
+        forge_ready: false,
+        usable: None,
         sign_in_needed: false,
         report: TickReport::default(),
     };
@@ -131,22 +142,46 @@ pub fn tick(
 }
 
 impl Tick<'_> {
-    fn run(&mut self) -> Result<(), Error> {
-        let runtime_ready = self.runtime.ready();
-        self.sign_in_needed = runtime_ready == Err(RuntimeError::Auth);
-        self.store.set_sign_in_needed(self.sign_in_needed)?;
-        let forge_ready = self.forge.ready();
-        self.ready = runtime_ready.is_ok() && forge_ready.is_ok();
-        for problem in [
-            runtime_ready.err().map(|e| format!("runtime: {e}")),
-            forge_ready.err().map(|e| format!("forge: {e}")),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            self.fault(None, &problem)?;
+    /// Whether a session can be started: asked at most once a tick, and only by what needs it (A11). Not eager, a failed check is
+    /// not repeated for `retry_after` seconds.
+    fn usable(&mut self) -> Result<bool, Error> {
+        if let Some(usable) = self.usable {
+            return Ok(usable);
         }
-        if self.ready {
+        let waits = !self.settings.eager
+            && self
+                .store
+                .check_failed_at()?
+                .is_some_and(|at| self.now < at + self.settings.retry_after);
+        let usable = if waits {
+            false
+        } else {
+            let checked = self.runtime.ready();
+            self.sign_in_needed = checked == Err(RuntimeError::Auth);
+            self.store.set_sign_in_needed(self.sign_in_needed)?;
+            self.store.set_checked(self.now, checked.as_ref().is_ok())?;
+            if let Err(e) = &checked {
+                self.fault(None, &format!("runtime: {e}"))?;
+            }
+            checked.is_ok()
+        };
+        let usable = usable && self.forge_ready;
+        self.usable = Some(usable);
+        Ok(usable)
+    }
+
+    fn run(&mut self) -> Result<(), Error> {
+        let forge_ready = self.forge.ready();
+        self.forge_ready = forge_ready.is_ok();
+        if let Err(e) = forge_ready {
+            self.fault(None, &format!("forge: {e}"))?;
+        }
+        // a sign-in that was missing is looked at again, so that the page does not say it for ever
+        if self.settings.eager || self.store.sign_in_needed()? {
+            self.usable()?;
+        }
+        // a run that checked and failed claims nothing, so it does not look for new issues either
+        if self.forge_ready && self.usable != Some(false) {
             self.discover()?;
         }
         let mut tasks = self.store.tasks()?;
@@ -334,6 +369,7 @@ impl Tick<'_> {
                 self.stop_session(task)?;
                 self.store
                     .transition(task.id, TaskState::Done, self.now, "merged by a person")?;
+                self.store.notice(Some(task.id), self.now, "task-done")?;
                 Ok(true)
             }
             PrState::Closed => {
@@ -376,8 +412,12 @@ impl Tick<'_> {
         Ok(true)
     }
 
-    fn may_start(&self) -> Result<bool, Stop> {
-        Ok(self.ready && self.store.limit_until()?.is_none_or(|at| self.now >= at))
+    fn limit_over(&self) -> Result<bool, Stop> {
+        Ok(self.store.limit_until()?.is_none_or(|at| self.now >= at))
+    }
+
+    fn may_start(&mut self) -> Result<bool, Stop> {
+        Ok(self.limit_over()? && self.usable()?)
     }
 
     fn queued(&mut self, task: &Task) -> Result<(), Stop> {
@@ -388,8 +428,8 @@ impl Tick<'_> {
             .filter(|t| t.state.holds_slot() || t.state == TaskState::ResumePending)
             .count();
         if spoken_for < self.settings.max_active as usize
-            && self.may_start()?
             && !schedule::blocked(task, &others)
+            && self.may_start()?
             && self
                 .store
                 .claim(task.id, self.settings.max_active, self.now)?
@@ -401,12 +441,13 @@ impl Tick<'_> {
     }
 
     fn claimed(&mut self, task: &Task) -> Result<(), Stop> {
-        if !self.ready {
+        if !self.usable()? {
             return Ok(());
         }
         self.forge.claim(&task.issue, task.id)?;
         self.store
             .transition(task.id, TaskState::Preparing, self.now, "")?;
+        self.store.notice(Some(task.id), self.now, "task-claimed")?;
         Ok(())
     }
 
@@ -427,6 +468,7 @@ impl Tick<'_> {
         }
         self.store
             .transition(task.id, TaskState::Running, self.now, "")?;
+        self.store.notice(Some(task.id), self.now, "task-started")?;
         Ok(())
     }
 
@@ -559,6 +601,16 @@ impl Tick<'_> {
             Err(e) => return self.runtime_failed(task, e),
         };
         self.store.count_active(task.id, self.now, MAX_GAP)?;
+        // R4: a session that runs has the sign-in looked at now and then; its own events report it too
+        if status == Status::Running
+            && !self.settings.eager
+            && self
+                .store
+                .checked_at()?
+                .is_none_or(|at| self.now >= at + self.settings.check_every)
+        {
+            self.usable()?;
+        }
         let events = self.runtime.events(&session.runtime_id, session.offset)?;
         let latest = events
             .events
@@ -575,10 +627,12 @@ impl Tick<'_> {
             Status::Running => self.budgets(task, &session.runtime_id),
             // A10: the same session is resumed; a new one only when that fails
             // resumed only when the limit is over
-            Status::Stopped if !self.may_start()? && self.ready => {
+            Status::Stopped if !self.limit_over()? => {
                 let at = self.store.limit_until()?.unwrap_or(self.now + LIMIT_WAIT);
                 self.wait_for_limit(task.id, at)
             }
+            // nothing is resumed while the check fails
+            Status::Stopped if !self.usable()? => Ok(()),
             Status::Stopped => match self.runtime.resume(&session.runtime_id, None) {
                 Ok(()) => {
                     self.store
@@ -813,11 +867,10 @@ impl Tick<'_> {
 
     /// A pause for the sign-in ends by itself once it is there again (ADR 0053 R4); a person's pause does not.
     fn paused(&mut self, task: &Task) -> Result<(), Stop> {
-        if self.ready
-            && matches!(
-                task.paused_for.as_deref(),
-                Some("sign-in" | "check-in" | "refused")
-            )
+        if matches!(
+            task.paused_for.as_deref(),
+            Some("sign-in" | "check-in" | "refused")
+        ) && self.usable()?
         {
             self.store
                 .transition(task.id, TaskState::ResumePending, self.now, "")?;
@@ -826,7 +879,7 @@ impl Tick<'_> {
     }
 
     fn resume_pending(&mut self, task: &Task) -> Result<(), Stop> {
-        if !self.may_start()? || !self.slot_free()? {
+        if !self.slot_free()? || !self.may_start()? {
             return Ok(());
         }
         let Some(session) = self.store.session(task.id)? else {
