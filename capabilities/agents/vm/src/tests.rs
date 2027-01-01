@@ -22,6 +22,9 @@ struct State {
     calls: Vec<String>,
     signed_in: bool,
     broken_build: bool,
+    /// A guest that does not act on the request to shut down.
+    deaf: bool,
+    free_memory: Option<u64>,
     /// What `incus query` answers, kept up to date by the commands that change it.
     api: BTreeMap<String, Value>,
 }
@@ -96,6 +99,10 @@ impl Fake {
 }
 
 impl Host for Fake {
+    fn free_memory(&mut self) -> Option<u64> {
+        self.state.lock().expect("lock").free_memory
+    }
+
     fn incus(&mut self, args: &[&str], max: u64) -> Result<Output, Error> {
         self.state.lock().expect("lock").calls.push(args.join(" "));
         let ok = |out: String| Output {
@@ -178,7 +185,14 @@ impl Host for Fake {
                     .insert((*vm).into(), false);
                 ok(String::new())
             }
-            ["start", vm] | ["stop", vm] => {
+            ["stop", _, "--timeout", _] if self.state.lock().expect("lock").deaf => Output {
+                code: 1,
+                out: Vec::new(),
+            },
+            ["start", vm]
+            | ["stop", vm]
+            | ["stop", vm, "--timeout", _]
+            | ["stop", vm, "--force"] => {
                 let mut state = self.state.lock().expect("lock");
                 state.vms.insert((*vm).into(), args[0] == "start");
                 // the one unit flag stands for the other VMs: the sign-in VM runs none, and stopping it ends none
@@ -293,6 +307,7 @@ impl World {
             cpus: 4,
             memory: "8GiB".into(),
             disk: "80GiB".into(),
+            pool: "default".into(),
             uid: 1000,
             gid: 100,
             home: "/home/agent".into(),
@@ -365,6 +380,40 @@ fn a_start_prepares_the_branch_and_launches_once_without_issue_text_in_the_comma
     assert!(settings.contains("\"defaultMode\":\"dontAsk\"") && settings.contains("Bash(cargo *)"));
     assert!(settings.contains("Edit(//") && settings.contains("CLAUDE.md"));
     assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Running);
+}
+
+#[test]
+fn a_task_waits_while_the_server_has_no_room_for_its_vm() {
+    let (mut w, start) = World::new();
+    w.fake.state.lock().expect("lock").free_memory = Some(9 << 30);
+    let refused = w.runtime.start(&start).expect_err("no room").to_string();
+    assert!(refused.contains("9 GiB free, 10 GiB needed"), "{refused}");
+    assert!(w.launches().is_empty());
+    w.fake.state.lock().expect("lock").free_memory = Some(10 << 30);
+    w.fake.put(
+        "/1.0/storage-pools/default/resources",
+        json!({"space": {"total": 100_u64 << 30, "used": 90_u64 << 30}}),
+    );
+    let full = w.runtime.start(&start).expect_err("full").to_string();
+    assert!(full.contains("nearly full"), "{full}");
+    w.fake.put(
+        "/1.0/storage-pools/default/resources",
+        json!({"space": {"total": 100_u64 << 30, "used": 10_u64 << 30}}),
+    );
+    w.runtime.start(&start).expect("room");
+    assert_eq!(w.launches().len(), 1);
+}
+
+#[test]
+fn a_vm_that_does_not_shut_down_is_switched_off() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    w.fake.state.lock().expect("lock").deaf = true;
+    w.runtime.stop(SESSION).expect("stop");
+    let calls = w.fake.state.lock().expect("lock").calls.clone();
+    assert!(calls.iter().any(|c| c == "stop agent-t1 --timeout 90"));
+    assert!(calls.iter().any(|c| c == "stop agent-t1 --force"));
+    assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Stopped);
 }
 
 #[test]

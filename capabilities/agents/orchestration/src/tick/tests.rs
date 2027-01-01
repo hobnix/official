@@ -112,12 +112,24 @@ impl World {
         };
     }
 
+    /// What a person is asked to look at; the progress of a task is `progress`.
     fn notices(&self) -> Vec<String> {
+        self.kinds(false)
+    }
+
+    fn progress(&self) -> Vec<String> {
+        self.kinds(true)
+    }
+
+    fn kinds(&self, progress: bool) -> Vec<String> {
         self.store
             .notices()
             .expect("read")
             .into_iter()
             .map(|n| n.kind)
+            .filter(|k| {
+                ["task-claimed", "task-started", "task-done"].contains(&k.as_str()) == progress
+            })
             .collect()
     }
 
@@ -154,6 +166,7 @@ fn a_task_goes_from_the_issue_to_a_merged_pull_request() {
         w.runtime.vms.is_empty(),
         "the VM of a finished task is removed"
     );
+    assert_eq!(w.progress(), ["task-claimed", "task-started", "task-done"]);
 }
 
 #[test]
@@ -256,6 +269,40 @@ fn a_usage_limit_waits_for_its_time() {
     // nothing was started before the limit: the resume finds no session and starts one
     assert_eq!(w.state(task), TaskState::Running);
     assert_eq!(w.runtime.starts, 1);
+}
+
+#[test]
+fn a_run_of_the_timer_checks_the_sign_in_only_when_a_task_needs_it() {
+    let by_timer = Settings {
+        eager: false,
+        ..Settings::default()
+    };
+    let mut w = World::new();
+    // nothing to do: nothing boots
+    w.settings(&by_timer);
+    assert_eq!(w.store.checked_at().expect("read"), None);
+    // a task needs it; a check that failed is not made again at the next run
+    w.runtime.not_ready = Some(RuntimeError::Auth);
+    w.forge.add(1, "t", "b");
+    w.settings(&by_timer);
+    let first = w.store.checked_at().expect("read").expect("checked");
+    w.settings(&by_timer);
+    assert_eq!(w.store.checked_at().expect("read"), Some(first));
+    let task = w.store.tasks().expect("read")[0].id;
+    assert_eq!(w.state(task), TaskState::Queued);
+    // later it is, and the task is taken
+    w.runtime.not_ready = None;
+    w.now += by_timer.retry_after;
+    w.settings(&by_timer);
+    w.settings(&by_timer);
+    assert_eq!(w.state(task), TaskState::Running);
+    // a running task has it looked at again only after a while
+    let at = w.store.checked_at().expect("read");
+    w.settings(&by_timer);
+    assert_eq!(w.store.checked_at().expect("read"), at);
+    w.now += by_timer.check_every;
+    w.settings(&by_timer);
+    assert_ne!(w.store.checked_at().expect("read"), at);
 }
 
 #[test]
@@ -793,8 +840,9 @@ fn a_question_is_told_about_once() {
     w.restart();
     w.tick();
     assert_eq!(w.notices(), vec!["question-asked"]);
-    let first = w.store.notices().expect("read")[0].id;
-    w.store.sent(first).expect("mark");
+    for notice in w.store.notices().expect("read") {
+        w.store.sent(notice.id).expect("mark");
+    }
     assert!(w.notices().is_empty());
 }
 

@@ -29,11 +29,38 @@ fn needs(overview: &Overview, task: i64) -> &'static str {
         .unwrap_or("-")
 }
 
-/// Key and value: how much there is, and what waits for a person.
-pub fn status(store: Option<&Store>, version: &str) -> Result<Value, String> {
+/// `YYYY-MM-DD HH:MM UTC` (the civil date of a day number, after H. Hinnant's `civil_from_days`).
+fn utc(seconds: i64) -> String {
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02} UTC",
+        rest / 3600,
+        rest % 3600 / 60
+    )
+}
+
+/// Key and value: how much there is, what waits for a person, when the last run was and what it could not do.
+pub fn status(store: Option<&Store>, version: &str, automatic: bool) -> Result<Value, String> {
+    let automatic = if automatic { "on" } else { "off" };
     let Some(store) = store else {
-        return Ok(json!({ "state": "not-running", "tasks": 0, "waiting": 0, "version": version }));
+        return Ok(json!({
+            "state": "not-running", "tasks": 0, "waiting": 0, "version": version,
+            "automatic": automatic, "last-run": "-", "not-taken": "-", "problems": "-",
+        }));
     };
+    let text = |v: Option<String>| v.unwrap_or_else(|| "-".to_string());
+    let last = store.last_run().map_err(|e| e.to_string())?.map(utc);
+    let skipped = store.skipped().map_err(|e| e.to_string())?;
+    let problems = store.problems().map_err(|e| e.to_string())?;
     let overview = store.overview().map_err(|e| e.to_string())?;
     let state = match overview.as_of {
         None => "not-running",
@@ -45,6 +72,10 @@ pub fn status(store: Option<&Store>, version: &str) -> Result<Value, String> {
         "tasks": overview.tasks.len(),
         "waiting": overview.needs_person.len(),
         "version": version,
+        "automatic": automatic,
+        "last-run": text(last),
+        "not-taken": text(skipped),
+        "problems": text(problems),
     }))
 }
 
@@ -103,11 +134,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_time_is_shown_as_a_date() {
+        assert_eq!(utc(0), "1970-01-01 00:00 UTC");
+        assert_eq!(utc(1_798_818_300), "2027-01-01 15:45 UTC");
+        assert_eq!(utc(1_835_395_200), "2028-02-29 00:00 UTC");
+    }
+
+    #[test]
     fn without_a_store_nothing_is_shown_and_none_is_made() {
         let path = Path::new("/nonexistent/agents.db");
         let store = open(path).expect("no store");
         assert!(store.is_none() && !path.exists());
-        assert_eq!(status(None, "1").expect("status")["state"], "not-running");
+        assert_eq!(
+            status(None, "1", false).expect("status")["state"],
+            "not-running"
+        );
         assert_eq!(tasks(None).expect("tasks"), json!([]));
         assert!(request(None, 1, Wanted::Cancel, 0).is_err());
     }
@@ -120,7 +161,7 @@ mod tests {
         Store::open(&path).expect("made");
         let store = open(&path).expect("open");
         assert_eq!(
-            status(store.as_ref(), "1").expect("status")["state"],
+            status(store.as_ref(), "1", false).expect("status")["state"],
             "not-running"
         );
         assert_eq!(tasks(store.as_ref()).expect("tasks"), json!([]));
