@@ -16,7 +16,11 @@ apt-get install -y --no-install-recommends \
     ca-certificates curl git bash jq attr psmisc python3 python3-pil python3-venv shellcheck shfmt \
     build-essential pkg-config musl-tools libsqlite3-dev nodejs npm rustup nix-bin nix-setup-systemd
 
-id agent >/dev/null 2>&1 || useradd --uid 1000 --user-group --create-home --shell /bin/bash agent
+if ! id agent >/dev/null 2>&1; then
+    # the cloud image comes with a default user that holds UID 1000, which the program gives to a task
+    if holder=$(id -nu 1000 2>/dev/null); then userdel -r "$holder"; fi
+    useradd --uid 1000 --user-group --create-home --shell /bin/bash agent
+fi
 usermod -aG nix-users agent
 su agent -c "rustup toolchain install $RUST --profile minimal -c clippy -c rustfmt -t x86_64-unknown-linux-musl && rustup default $RUST"
 
