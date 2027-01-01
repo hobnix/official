@@ -263,7 +263,7 @@ fn github_check(_ctx: &dyn Ctx) -> Result<Success, Failure> {
 
 #[derive(Args)]
 struct ChangeArgs {
-    /// settings, setup, image, signin or tick
+    /// settings
     what: String,
     /// the options of `settings`
     rest: Vec<String>,
@@ -293,22 +293,16 @@ fn plan_change(_ctx: &dyn Ctx, args: ChangeArgs) -> Result<Success, Failure> {
     help_de = "führt eine Änderung der Seite Agents aus",
     sys = "do it; answers status done"
 )]
-fn start_change(ctx: &dyn Ctx, args: ChangeArgs) -> Result<Success, Failure> {
+fn start_change(_ctx: &dyn Ctx, args: ChangeArgs) -> Result<Success, Failure> {
     let mut settings = settings()?;
     let change = match web::change(&args.what, &args.rest, &settings) {
         Ok(change) => change,
         Err(reason) => return Ok(Success::data(json!(web::refused(reason)))),
     };
-    let done = match change {
-        web::Change::Settings(values) => values
-            .iter()
-            .try_for_each(|(key, value)| settings.set(key, value))
-            .and_then(|()| settings.save(&run::settings_path())),
-        web::Change::Setup => run::setup(&settings),
-        web::Change::Image => run::image(&settings),
-        web::Change::SignIn => run::sign_in(&settings).map(|_| ()),
-        web::Change::Tick => run::run_tick(ctx, &settings, now()?).map(|_| ()),
-    };
+    let done = change
+        .iter()
+        .try_for_each(|(key, value)| settings.set(key, value))
+        .and_then(|()| settings.save(&run::settings_path()));
     let rows = match done {
         Ok(()) => vec![web::row("status", "done")],
         Err(reason) => web::refused(reason),

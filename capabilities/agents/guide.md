@@ -11,7 +11,7 @@ Not tested on hardware yet.
 - a rule on each repository that only a person merges into the base branch: set it before any key goes on the server
 
 ## Use the web page
-The page **System > Agents** does the steps below: **Change settings**, **GitHub App private key**, **Set up network**, **Build image**, **Sign in** and **Run a tick**. Each change shows its plan first. The sign-in itself needs the server's terminal. Not tested on hardware yet.
+The page **System > Agents** does the steps below: **Change settings**, **GitHub App private key**, **Set up network**, **Build image**, **Sign in** and **Run a tick**. Each change shows its plan first. Setting up the network, building the image, starting the sign-in VM and a run are background jobs: follow them on the Tasks tab, where a failure says why. The sign-in itself needs the server's terminal. Not tested on hardware yet.
 
 ## Set the values
 Run each command with your own value.
