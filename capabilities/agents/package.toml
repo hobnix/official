@@ -1,7 +1,7 @@
 # Manifest of a capability package (docs/PLAN-capabilities-repo.md in hobnix/core). Design of this one: docs/PLAN-agents.md and ADR 0052 to
 # 0055 there.
 name = "agents"
-version = "0.1.2"
+version = "0.2.0"
 kind = "capability"
 type = "feature"
 title = "Hobnix Agents: Claude Code works on GitHub issues, each in its own VM"
@@ -73,7 +73,7 @@ label = "GitHub App private key"
 # commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).
 [[binary]]
 path = "bin/agents"
-sha256 = "72995bf41da578e034053c00acd5d57c16a35bf52f4fa2679b45dd461c01a6fe"
+sha256 = "6ee69c867988ecdb8c9ddc3752aad300d0486c412e56d1a6d3b5aa63fed10571"
 bin = "agents"
 target = "x86_64-unknown-linux-musl"
 
@@ -357,4 +357,4 @@ run = "plan/tick.sh"
 confirm = "none"
 
 [meta]
-changes = "agents: runs by itself every two minutes when you turn it on"
+changes = "agents: a task may type the test runner as the repository writes it; agents: runs by itself every two minutes when turned on"
