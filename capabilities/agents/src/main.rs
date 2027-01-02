@@ -38,7 +38,7 @@ struct RenameArgs {
 
 #[derive(Args)]
 struct SetArgs {
-    /// automatic, app-id, installation-id, owners, repositories, base-branch, uplink, pool, slots, memory, model or effort
+    /// automatic, app-id, installation-id, owners, repositories, base-branch, uplink, pool, slots, memory, swap, model or effort
     key: String,
     /// the value; lists are separated by commas
     value: String,

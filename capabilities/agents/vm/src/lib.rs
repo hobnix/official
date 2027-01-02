@@ -44,6 +44,16 @@ const STOP_SECONDS: &str = "90";
 /// What stays free on the server beside a new task VM (ADR 0055 V3).
 const MEMORY_RESERVE_GIB: u64 = 2;
 const DISK_RESERVE_GIB: u64 = 20;
+/// Makes the swap file of a task VM (`$1` = its size) and turns it on. Run after every boot: a file that is there is kept.
+const SWAP: &str = "set -eu
+if swapon --show=NAME --noheadings | grep -qx /swapfile; then exit 0; fi
+if [ ! -e /swapfile ]; then
+    fallocate -l \"$1\" /swapfile.new
+    chmod 600 /swapfile.new
+    mkswap /swapfile.new >/dev/null
+    mv /swapfile.new /swapfile
+fi
+swapon /swapfile";
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -54,6 +64,8 @@ pub struct Config {
     pub signin_vm: String,
     pub cpus: u32,
     pub memory: String,
+    /// Swap file on the disk of a task VM, in GiB; 0 = none.
+    pub swap_gib: u32,
     pub disk: String,
     /// The storage pool of the task VMs, asked for its free space.
     pub pool: String,
@@ -275,7 +287,18 @@ impl<H: Host> VmRuntime<H> {
                 MAX_FILE,
             )?;
         }
-        self.boot(vm)
+        self.boot(vm)?;
+        self.swap(vm)
+    }
+
+    /// Swap inside a task VM (ADR 0055 V3): a build that needs more than the memory limit gets slower instead of being killed.
+    fn swap(&mut self, vm: &str) -> Result<(), Error> {
+        if self.config.swap_gib == 0 {
+            return Ok(());
+        }
+        let size = format!("{}G", self.config.swap_gib);
+        self.must(vm, true, &["sh", "-c", SWAP, "sh", &size])?;
+        Ok(())
     }
 
     /// The clone of `develop` on the task's branch, unless it is there: a second start must not undo work.
@@ -536,6 +559,7 @@ impl<H: Host> Runtime for VmRuntime<H> {
         }
         self.room_for(&vm)?;
         self.boot(&vm)?;
+        self.swap(&vm)?;
         if self.active(&vm)? {
             return Ok(());
         }

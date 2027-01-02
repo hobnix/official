@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Present while the agents run by themselves: the timer's unit starts nothing without it (module.nix).
 const MARKER: &str = "automatic";
 
-pub const KEYS: [&str; 12] = [
+pub const KEYS: [&str; 13] = [
     "automatic",
     "app-id",
     "installation-id",
@@ -20,6 +20,7 @@ pub const KEYS: [&str; 12] = [
     "pool",
     "slots",
     "memory",
+    "swap",
     "model",
     "effort",
 ];
@@ -40,8 +41,10 @@ pub struct Settings {
     pub pool: String,
     /// Tasks at once (ADR 0055: at most two).
     pub slots: u32,
-    /// Memory of one task VM, in GiB (ADR 0055 V3: 8 as a start).
+    /// Memory of one task VM, in GiB (ADR 0055 V3: 4 as a start).
     pub memory: u32,
+    /// Swap file of one task VM on its own disk, in GiB; 0 = none.
+    pub swap: u32,
     pub model: String,
     pub effort: String,
     /// A run every two minutes, by the package's timer.
@@ -59,7 +62,8 @@ impl Default for Settings {
             uplink: String::new(),
             pool: String::new(),
             slots: 1,
-            memory: 8,
+            memory: 4,
+            swap: 4,
             model: String::new(),
             effort: String::new(),
             automatic: false,
@@ -160,6 +164,13 @@ impl Settings {
                     .filter(|n| (4..=32).contains(n))
                     .ok_or("memory of a task VM: 4 to 32 (GiB)")?;
             }
+            "swap" => {
+                self.swap = value
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= 16)
+                    .ok_or("swap of a task VM: 0 (none) to 16 (GiB)")?;
+            }
             "model" => self.model = word(value)?,
             "effort" => self.effort = word(value)?,
             _ => {
@@ -187,6 +198,7 @@ impl Settings {
             "pool": text(self.pool.clone()),
             "slots": self.slots.to_string(),
             "memory": self.memory.to_string(),
+            "swap": self.swap.to_string(),
             "model": text(self.model.clone()),
             "effort": text(self.effort.clone()),
             "automatic": if self.automatic { "on" } else { "off" },
@@ -251,6 +263,8 @@ mod tests {
             ("memory", "2"),
             ("memory", "64"),
             ("memory", "6GiB"),
+            ("swap", "17"),
+            ("swap", "-1"),
             ("repositories", "core"),
             ("pool", "a b"),
             ("uplink", "-x"),
@@ -259,6 +273,8 @@ mod tests {
             assert!(s.set(key, value).is_err(), "{key} {value}");
         }
         assert!(s.missing().is_empty());
+        assert_eq!((s.memory, s.swap), (4, 4), "the defaults");
+        s.set("swap", "0").expect("no swap");
         s.set("memory", "6").expect("memory");
         let shown = s.shown();
         assert_eq!(shown["owners"], "3,4");
