@@ -73,7 +73,7 @@ label = "GitHub App private key"
 # commits program and hash. Until then `repo-check --release` and `hs pkg install` refuse this package (binary.unbuilt).
 [[binary]]
 path = "bin/agents"
-sha256 = "6ee69c867988ecdb8c9ddc3752aad300d0486c412e56d1a6d3b5aa63fed10571"
+sha256 = "22e7991d6ac1edf4b4412ffd8a647f9ef882085dab7a60cff97de4893e565db7"
 bin = "agents"
 target = "x86_64-unknown-linux-musl"
 
