@@ -43,7 +43,7 @@ sudo hs ext agents set pool <pool>
 `uplink` is the bridge of your network that has internet access. Only the marks, answers and reviews of the users in `owners` count.
 
 ## Fit the server's memory
-Each running task takes a VM with 8 GiB of memory. One task runs at a time. With room for a second one, allow two:
+Each running task takes a VM with 4 GiB of memory and a 4 GiB swap file on its own disk. One task runs at a time. With room for a second one, allow two:
 
 ```bash
 sudo hs ext agents set slots 2
@@ -51,11 +51,25 @@ sudo hs ext agents set slots 2
 
 No task VM is started unless the server has its memory free and 2 GiB beside it, and the storage pool 20 GiB. Until then the task waits, and the page names the reason under `problems`.
 
-A task VM can also get less memory, from 4 GiB up. Whether that is enough depends on what a task builds.
+Whether 4 GiB is enough depends on what a task builds. Beyond it the VM swaps, which is slower. A task VM can get more memory, up to 32 GiB:
 
 ```bash
 sudo hs ext agents set memory 6
 ```
+
+The swap file can be 1 to 16 GiB, or 0 for none:
+
+```bash
+sudo hs ext agents set swap 8
+```
+
+Memory and swap size apply to task VMs made from then on. A value you set earlier stays, and so does the former default of 8 GiB if you had set any value before. To get 4 GiB then:
+
+```bash
+sudo hs ext agents set memory 4
+```
+
+Not tested on hardware yet.
 
 ## Give it the App key
 The private key of your GitHub App is a `.pem` file. Store it, then delete the copy on the server.

@@ -52,6 +52,8 @@ impl Fake {
         let mut state = self.state.lock().expect("lock");
         match command {
             ["true"] | ["chown", ..] => done(0, ""),
+            // the swap file: never run on this machine
+            ["sh", "-c", ..] => done(0, ""),
             // never run on this machine
             ["sh", script] => done(
                 i32::from(state.broken_build && script.starts_with("/root/")),
@@ -306,6 +308,7 @@ impl World {
             signin_vm: "agent-signin".into(),
             cpus: 4,
             memory: "8GiB".into(),
+            swap_gib: 4,
             disk: "80GiB".into(),
             pool: "default".into(),
             uid: 1000,
@@ -380,6 +383,24 @@ fn a_start_prepares_the_branch_and_launches_once_without_issue_text_in_the_comma
     assert!(settings.contains("\"defaultMode\":\"dontAsk\"") && settings.contains("Bash(cargo *)"));
     assert!(settings.contains("Edit(//") && settings.contains("CLAUDE.md"));
     assert_eq!(w.runtime.status(SESSION).expect("status"), Status::Running);
+}
+
+#[test]
+fn a_task_vm_gets_its_swap_after_every_boot() {
+    let (mut w, start) = World::new();
+    w.runtime.start(&start).expect("start");
+    w.runtime.stop(SESSION).expect("stop");
+    w.runtime.resume(SESSION, None).expect("resume");
+    let calls = w.fake.state.lock().expect("lock").calls.clone();
+    let swap: Vec<&String> = calls
+        .iter()
+        .filter(|c| c.contains("swapon /swapfile"))
+        .collect();
+    assert_eq!(swap.len(), 2, "{swap:?}");
+    assert!(
+        swap.iter()
+            .all(|c| c.starts_with("exec agent-t1 --user 0 ") && c.ends_with(" sh 4G"))
+    );
 }
 
 #[test]

@@ -45,6 +45,7 @@ fn runtime(settings: &Settings) -> Result<VmRuntime<Incus>, String> {
         signin_vm: "agent-signin".into(),
         cpus: 4,
         memory: format!("{}GiB", settings.memory),
+        swap_gib: settings.swap,
         disk: "80GiB".into(),
         pool: settings.pool.clone(),
         uid: 1000,
