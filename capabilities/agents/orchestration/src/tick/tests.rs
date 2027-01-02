@@ -170,6 +170,23 @@ fn a_task_goes_from_the_issue_to_a_merged_pull_request() {
 }
 
 #[test]
+fn a_task_that_waits_for_an_answer_does_not_stop_the_queue() {
+    let mut w = World::new();
+    let (_, task) = w.running();
+    w.runtime.set_status(Status::Asked {
+        text: "Which one?".into(),
+        options: Vec::new(),
+    });
+    w.tick();
+    assert_eq!(w.state(task), TaskState::WaitingInput);
+    // neither has a declared scope
+    w.forge.add(2, "t", "b");
+    w.tick();
+    w.tick();
+    assert_eq!(w.forge.claims.len(), 2);
+}
+
+#[test]
 fn a_question_waits_without_a_slot_and_its_answer_is_delivered_once() {
     let mut w = World::new();
     let (issue, task) = w.running();
@@ -621,7 +638,7 @@ fn priority_then_vacation_then_age_decide_who_goes_first() {
     set(&mut w, 4, 0, true);
     w.tick();
     w.tick();
-    // no scope is declared, so one task at a time: the one with the priority
+    // no scope is declared, so one working task at a time: the one with the priority
     assert_eq!(w.runtime.starts, 1);
     let taken: Vec<u64> = w.forge.claims.keys().map(|i| i.number).collect();
     assert_eq!(taken, vec![3]);
@@ -650,7 +667,7 @@ fn an_open_pull_request_holds_back_work_on_the_same_paths_only() {
     let mut w = World::new();
     let (first, task) = w.running();
     w.scope(&first, "rust");
-    // the running task was taken with no scope: it overlaps everything until it is over
+    // the running task was taken with no scope: it overlaps everything while it works
     let second = w.forge.add(2, "t", "b");
     w.scope(&second, "web");
     w.tick();

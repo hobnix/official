@@ -100,6 +100,8 @@ sudo incus stop agent-signin
 ## Let it run by itself
 A run takes up an issue when it is labelled `agent:ready` by a user in `owners` **and** assigned to one of them. An issue with the label that is not taken is named on the page under `not-taken`, with the reason.
 
+The field `**Scope:**` of an issue says which paths the change may touch. Write plain paths, separated by commas: `scripts/backup.sh, tests/`. Words make the scope unknown, and then no other task of that repository starts while this one works. A task that waits for an answer, the usage limit, a pause or a merge holds back only tasks whose declared paths overlap its own. Not tested on hardware yet.
+
 With automatic runs on, a run happens every two minutes:
 
 ```bash
