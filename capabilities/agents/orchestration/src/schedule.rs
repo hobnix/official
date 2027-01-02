@@ -24,8 +24,9 @@ pub(crate) fn order(tasks: &mut [Task]) {
     });
 }
 
-/// A queued task waits while its paths overlap those of a task of the same repository that was taken and is not over (an open pull
-/// request counts; a failed task does not).
+/// A queued task waits while its paths overlap those of a task of the same repository that was taken and is not over (a failed task
+/// does not count). A task that only waits (for an answer, the usage limit, a pause or a merge) holds back declared paths alone: with
+/// an unknown scope on either side it would stop the whole queue.
 pub(crate) fn blocked(task: &Task, others: &[Task]) -> bool {
     others.iter().any(|o| {
         o.id != task.id
@@ -33,8 +34,21 @@ pub(crate) fn blocked(task: &Task, others: &[Task]) -> bool {
             && !o.state.is_final()
             && o.issue.forge == task.issue.forge
             && o.issue.repository == task.issue.repository
+            && (!waits(o.state) || (declared(&task.scope) && declared(&o.scope)))
             && overlap(&task.scope, &o.scope)
     })
+}
+
+fn waits(state: TaskState) -> bool {
+    matches!(
+        state,
+        TaskState::WaitingInput | TaskState::WaitingLimit | TaskState::Paused | TaskState::PrOpen
+    )
+}
+
+/// Every entry is a plain path.
+fn declared(scope: &[String]) -> bool {
+    !scope.is_empty() && scope.iter().all(|entry| parts(entry).is_some())
 }
 
 /// The parts of a path; none when the entry means anything (a pattern, `..`, empty).

@@ -47,17 +47,17 @@ pub(crate) fn harmless(text: &str, max: usize) -> String {
         .replace("<!--", "<!\u{200b}--")
 }
 
-/// The text of the field that starts with `**name`, up to the next field.
+/// The text of the field that starts with `**name**` (as in the issue template) or `**name:**`, up to the next field.
 pub(crate) fn section<'a>(body: &'a str, name: &str) -> &'a str {
-    let head = format!("**{name}**");
-    let Some(at) = body.find(&head) else {
+    let rest = if let Some((_, rest)) = body.split_once(&format!("**{name}:**")) {
+        rest
+    } else if let Some((_, rest)) = body.split_once(&format!("**{name}**")) {
+        // the field's explanation ends at the first colon of its first line
+        let line_end = rest.find('\n').unwrap_or(rest.len());
+        &rest[rest[..line_end].find(':').map_or(line_end, |c| c + 1)..]
+    } else {
         return "";
     };
-    let rest = &body[at + head.len()..];
-    // the field's explanation ends at the first colon of its first line
-    let line_end = rest.find('\n').unwrap_or(rest.len());
-    let start = rest[..line_end].find(':').map_or(line_end, |c| c + 1);
-    let rest = &rest[start..];
     rest.find("\n**").map_or(rest, |end| &rest[..end]).trim()
 }
 
@@ -188,6 +188,14 @@ mod tests {
         let both = pr_body(written, 5, "- [ ] run it");
         assert!(count(&both) == 1, "{both}");
         assert!(both.contains("- [ ] run it") && both.contains("- [metal] look"));
+    }
+
+    #[test]
+    fn a_field_may_have_its_colon_inside_the_marks() {
+        let body = "**Scope:** `rust/`, docs/a.md\n\n**Hardware test:** run: `hs help`\n\n**Priority:** P1";
+        assert_eq!(scope(body), vec!["rust/", "docs/a.md"]);
+        // a colon in the value is part of it
+        assert_eq!(section(body, "Hardware test"), "run: `hs help`");
     }
 
     #[test]
