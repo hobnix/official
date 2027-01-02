@@ -84,6 +84,16 @@ for r in radarr sonarr lidarr prowlarr bazarr maintainerr sabnzbd seerr jellyfin
   check "$r has a German one-liner" grep -q '^# recipe.de: ' "$R/$r/run.sh"
 done
 
+echo "-- silo"
+check "silo run.sh parses" bash -n "$R/silo/run.sh"
+check "silo is executable" test -x "$R/silo/run.sh"
+check "silo has a German one-liner" grep -q '^# recipe.de: ' "$R/silo/run.sh"
+check_out "silo dry run names its container" "container 'silo'" env HS_STATE_DIR="$STATE" bash "$R/silo/run.sh" --dry-run
+check_out "silo dry run names the docker path" "docker mode: no container of its own: a compose project 'silo' in the share apps .recipes/silo." env HS_STATE_DIR="$STATE" bash "$R/silo/run.sh" --dry-run
+check "silo declares both runtimes (header and manifest)" bash -c 'grep -q "^# runs: lxc docker$" "$1/run.sh" && grep -q "^runs = \[\"lxc\", \"docker\"\]" "$1/package.toml"' _ "$R/silo"
+check "silo pins its image to a version line" grep -q '^SILO_TAG=[0-9]*\.[0-9]*$' "$R/silo/run.sh"
+check "silo has a guide and points at it" bash -c 'test -f "$1/guide.md" && grep -q "docs_hint silo)" "$1/run.sh"' _ "$R/silo"
+
 echo "-- qbittorrent: the construction"
 check "qBittorrent has no network of its own (network_mode service:gluetun)" grep -q 'network_mode: "service:gluetun"' "$R/qbittorrent/run.sh"
 check "qBittorrent waits for a healthy tunnel" grep -q 'condition: service_healthy' "$R/qbittorrent/run.sh"
@@ -108,7 +118,7 @@ done
 
 echo "-- full runs with the skip knobs (a fake incus, a throwaway container name)"
 if have jq; then
-  for r in sabnzbd radarr sonarr lidarr prowlarr bazarr maintainerr seerr qbittorrent uchiyomi; do
+  for r in sabnzbd radarr sonarr lidarr prowlarr bazarr maintainerr seerr qbittorrent uchiyomi silo; do
     out=$(env FAKE_CT=throwaway-ct RECIPE_NAME=throwaway-ct RECIPE_SKIP_STORAGE=1 RECIPE_SKIP_PULL=1 HS_STATE_DIR="$STATE" bash "$R/$r/run.sh" 2>&1 </dev/null); rc=$?
     check_eq "$r runs through with the skip knobs" 0 "$rc"
     if grep -q "throwaway-ct" <<<"$out" && grep -q "nightly backup" <<<"$out"; then pass "$r names the container and the backup"; else fail "$r names the container and the backup ($(tail -n 3 <<<"$out" | tr '\n' ' '))"; fi
@@ -226,6 +236,19 @@ FAKE
     check "$r docker: answers stay in recipe-$r.conf" test -f "$DST/recipe-$r.conf"
     check "$r docker: the dump goes to the descriptor of docker" grep -q "sqlite-tree $r /shares/apps/recipes/$r/config" "$DST/backup-dump/docker"
   done
+  # silo: the library read-only, the database dumped as the app's own user, the secret key never on the host
+  r=silo
+  DST=$WORK/dstate-$r; rm -rf "$DST"; mkdir -p "$DST"; export DLOG=$WORK/dlog-$r DCOMPOSE=$WORK/dcompose-$r; : > "$DLOG"
+  out=$(env PATH="$WORK/dbin:$PATH" RECIPE_RUNS=docker HS_DOCKER_STATUS="$WORK/dstatus" RECIPE_SKIP_STORAGE=1 RECIPE_SKIP_PULL=1 HS_STATE_DIR="$DST" bash "$R/$r/run.sh" 2>&1 </dev/null); rc=$?
+  check_eq "$r in docker mode runs through" 0 "$rc"
+  check "$r docker: no container of its own is created" bash -c '! grep -qE "^(launch|init|create) |manage-ct" "$1"' _ "$DLOG"
+  check "$r docker: no device is added to the container docker" bash -c '! grep -q "config device add" "$1"' _ "$DLOG"
+  check "$r docker: the compose file goes to the share apps" grep -q "/shares/apps/recipes/$r/docker-compose.yml.new" "$DLOG"
+  check "$r docker: runs as the mapped user" grep -q "PUID=1500" "$DCOMPOSE"
+  check "$r docker: the library is read-only" grep -q -- '- /media:/mnt/media:ro$' "$DCOMPOSE"
+  check "$r docker: compatibility ports leave 8096 and 13378 free" grep -q '"8097:8096", "13379:13378"' "$DCOMPOSE"
+  check "$r docker: no secret in the compose file" bash -c '! grep -q SECRET_KEY "$1"' _ "$DCOMPOSE"
+  check "$r docker: the dump goes to the descriptor of docker, as the app's user" grep -q "docker compose -p silo exec -T -u silo silo pg_dump" "$DST/backup-dump/docker"
   # configarr: a git repository over SSH, secrets.yml through stdin only, pinned images
   r=configarr
   DST=$WORK/dstate-$r; rm -rf "$DST"; mkdir -p "$DST"; export DLOG=$WORK/dlog-$r DCOMPOSE=$WORK/dcompose-$r; : > "$DLOG"

@@ -257,6 +257,14 @@ title = "a page where family and friends ask for films and series (works with Je
 requires_core = ">=6"
 audience = "generic"
 
+[package.silo]
+version = "1.0.0"
+kind = "recipe"
+path = "recipes/silo"
+title = "watch your films and series with Silo, in the browser, on its apps and with Jellyfin clients"
+requires_core = ">=6"
+audience = "generic"
+
 [package.sonarr]
 version = "2.0.1"
 kind = "recipe"

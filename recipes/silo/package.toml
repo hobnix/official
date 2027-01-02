@@ -1,0 +1,17 @@
+# Manifest of a package (docs/PLAN-packages.md). The header lines of run.sh say the same (tests/pkg.sh keeps both in step).
+name = "silo"
+version = "1.0.0"
+kind = "recipe"
+title = "watch your films and series with Silo, in the browser, on its apps and with Jellyfin clients"
+title_de = "Filme und Serien mit Silo ansehen, im Browser, in den Silo-Apps und mit Jellyfin-Clients"
+requires_core = ">=6"
+permissions = ["host:incus", "net:internet", "fs.write:/bulk/shares", "devices:gpu"]
+audience = "generic"
+needs = ["docker", "share"]
+uses = ["gpu"]
+input = "none"
+script = "run.sh"
+runs = ["lxc", "docker"]
+
+[meta]
+changes = "silo: new recipe for the Silo media server"
